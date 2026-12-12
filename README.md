@@ -43,6 +43,7 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 
 ## Hoe het werkt
 
+- `SWAT 4.exe` start altijd The Stetchkov Syndicate, want daar zit SWAT 4 in. Met `--swat4` start je het oorspronkelijke spel.
 - `SWAT 4.bin` bevat het spel. Alleen programma's en DLL's worden uitgepakt, naar `Documenten\My Games\SWAT 4\cache`.
 - De mod leest alle andere spelbestanden rechtstreeks uit de `.bin` en zet alles wat het spel schrijft in `Documenten\My Games\SWAT 4`.
 - Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.
@@ -54,6 +55,7 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 
 ### Beeld
 
+- Het spel draait in een venster zonder rand over het hele scherm. De resolutie van Windows verandert nooit. Kies je een lagere resolutie, dan wordt het beeld passend vergroot.
 - Bij de eerste start kiest het spel de resolutie van je scherm. Onder Settings, Video staan alle resoluties van dat scherm.
 - Op een breed scherm zie je meer links en rechts, met dezelfde hoogte als op 4:3. Menu's en HUD staan onvervormd in het midden.
 - De framerate volgt de verversingssnelheid van je scherm, ook online. Zet `fps_limit` in `Documenten\My Games\SWAT 4\swat4online.ini` op een getal voor een andere limiet, of op `-1` voor het oude gedrag.
@@ -93,7 +95,7 @@ Getest op de achtergrond:
 
 Nog te testen:
 
-- Volledig scherm op een echt beeldscherm, met de hoogste verversingssnelheid.
+- Beeldvullend op een echt beeldscherm.
 - Samen spelen boven de 60 beelden per seconde.
 - Geheugengebruik in een lange sessie. In de achtergrondtest lekken bij elk beeldje twee handles in `Present`, oorzaak onbekend. `mod.log` krijgt elke vijf minuten een regel `geheugen:`.
 - Samen spelen via Steam met twee accounts, en een echte Steam-uitnodiging.

@@ -11,7 +11,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
-#include "display.h"
+#include "borderless.h"
 #include "engine.h"
 #include "steam.h"
 #include "testmode.h"
@@ -153,12 +153,21 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* s, const 
     engine::Pump();
     LogMemory();
     DrawLabels(dev);
+    borderless::DrawGamma(dev);
     if (g_testing) testmode::BeforePresent(dev);
-    return oPresent(dev, s, d, w, r);
+    const RECT* target = borderless::Target();
+    const HRESULT hr = target ? oPresent(dev, nullptr, target, nullptr, nullptr) : oPresent(dev, s, d, w, r);
+    static HRESULT last = D3D_OK;
+    if (FAILED(hr) && hr != last) util::Log(L"mod", "beeld: Present geeft " + std::to_string(hr));
+    last = hr;
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
-    if (g_testing) testmode::ForceWindowed(p, nullptr); else display::FixRefreshRate(p);
+    D3DDEVICE_CREATION_PARAMETERS made{};
+    dev->GetCreationParameters(&made);
+    borderless::Prepare(p, made.hFocusWindow);
+    if (g_testing) testmode::ForceWindowed(p, nullptr);
     return oReset(dev, p);
 }
 
@@ -171,10 +180,13 @@ void HookVtable(void* object, int slot, T detour, T* original) {
 
 HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
                                          D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
-    if (g_testing) testmode::ForceWindowed(p, focus); else display::FixRefreshRate(p);
+    const bool full = !p->Windowed;
+    borderless::Prepare(p, focus);
+    if (g_testing) testmode::ForceWindowed(p, focus);
     const HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
     util::Log(L"mod", "beeld: " + std::to_string(p->BackBufferWidth) + "x" + std::to_string(p->BackBufferHeight) +
-                          (p->Windowed ? std::string(" venster") : " volledig scherm, " + std::to_string(p->FullScreen_RefreshRateInHz) + " Hz") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
+                          (full ? " in een venster zonder rand" : " venster") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
+    if (SUCCEEDED(hr) && out && *out) borderless::OnDevice(*out);
     if (SUCCEEDED(hr) && out && *out && !oReset) {
         HookVtable(*out, 16, &hkReset, &oReset);
         HookVtable(*out, 17, &hkPresent, &oPresent);

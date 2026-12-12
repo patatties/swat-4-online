@@ -20,6 +20,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "borderless.h"
 
 namespace display {
 namespace {
@@ -107,12 +108,15 @@ void __fastcall hkFlush(void* self, void* edx) {
 
 // The menus copy the mouse position here, once per frame.
 void __fastcall hkPreRender(void* self, void* edx, void* canvas) {
-    void* viewport = canvas && g_offset > 0 ? At<void*>(canvas, g_canvasViewport) : nullptr;
+    void* viewport = canvas ? At<void*>(canvas, g_canvasViewport) : nullptr;
     if (!viewport) return oPreRender(self, edx, canvas);
-    const float mouse = At<float>(viewport, kViewportMouseX);
-    At<float>(viewport, kViewportMouseX) = mouse - g_offset;
+    float &x = At<float>(viewport, kViewportMouseX), &y = At<float>(viewport, kViewportMouseX + 4);
+    const float oldX = x, oldY = y;
+    borderless::ScaleMouse(&x, &y);
+    x -= g_offset;
     oPreRender(self, edx, canvas);
-    At<float>(viewport, kViewportMouseX) = mouse;
+    x = oldX;
+    y = oldY;
 }
 
 void __fastcall hkHudPostRender(void* self, void* edx, void* canvas) {
@@ -355,17 +359,6 @@ bool Install() {
              &oCamera);
     if (!wide) util::Log(L"mod", "beeld: breedbeeld niet beschikbaar, onbekende versie van Engine.dll");
     return ok && wide;
-}
-
-void FixRefreshRate(D3DPRESENT_PARAMETERS* p) {
-    if (p->Windowed) return;
-    DWORD best = 0;
-    DEVMODEW m{};
-    m.dmSize = sizeof(m);
-    for (DWORD i = 0; EnumDisplaySettingsW(nullptr, i, &m); ++i)
-        if (m.dmBitsPerPel == 32 && m.dmPelsWidth == p->BackBufferWidth && m.dmPelsHeight == p->BackBufferHeight)
-            best = std::max(best, m.dmDisplayFrequency);
-    if (best > p->FullScreen_RefreshRateInHz) p->FullScreen_RefreshRateInHz = best;
 }
 
 }  // namespace display

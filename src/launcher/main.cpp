@@ -1,15 +1,13 @@
-// "SWAT 4.exe": starts SWAT 4 or The Stetchkov Syndicate from its own exe, or from
+// "SWAT 4.exe": starts The Stetchkov Syndicate, which contains SWAT 4, from its own exe or from
 // "SWAT 4.bin" next to it.
 //
-//   SWAT 4.exe                          choose the game, then play
-//   SWAT 4.exe --swat4 [arguments]      start SWAT 4 directly
-//   SWAT 4.exe --tss [arguments]        start The Stetchkov Syndicate directly
+//   SWAT 4.exe [arguments]              play
+//   SWAT 4.exe --swat4 [arguments]      start the original SWAT 4 instead
 //   SWAT 4.exe --pack <game> [<mod>]    build "<exe name>.bin" from your own game folder
 //   SWAT 4.exe --add-mod <mod>          replace the mod files in the .bin
 //   SWAT 4.exe --single <target.exe>   put launcher and .bin together in one exe
 //   SWAT 4.exe --brand <Swat4.exe> <target.exe>
 #include <windows.h>
-#include <commctrl.h>
 #include <shellapi.h>
 
 #include <cstdio>
@@ -296,24 +294,6 @@ int Launch(const Game& game, const std::vector<std::wstring>& passArgs) {
     return 0;
 }
 
-// Asks which of the two games to start. Returns nullptr when the window is closed.
-const Game* Choose() {
-    TASKDIALOG_BUTTON buttons[] = {{101, L"SWAT 4"}, {102, L"The Stetchkov Syndicate"}};
-    TASKDIALOGCONFIG c{};
-    c.cbSize = sizeof(c);
-    c.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
-    c.pszWindowTitle = kTitle;
-    c.pszMainInstruction = L"Wat wil je spelen?";
-    const std::wstring footer = L"swat4-online " + util::Widen(SWAT4ONLINE_VERSION);
-    c.pszFooter = footer.c_str();
-    c.cButtons = 2;
-    c.pButtons = buttons;
-    int pressed = 0;
-    if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr))) return &kSwat4;
-    if (pressed == 101) return &kSwat4;
-    return pressed == 102 ? &kTss : nullptr;
-}
-
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -388,12 +368,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     update::CleanupOldLauncher();
     if (!RunUpdates()) return 0;
 
-    const Game* game = nullptr;
-    if (first == L"--swat4") game = &kSwat4;
-    if (first == L"--tss") game = &kTss;
-    if (game)
-        args.erase(args.begin());
-    else
-        game = Choose();
-    return game ? Launch(*game, args) : 0;
+    const Game& game = first == L"--swat4" ? kSwat4 : kTss;
+    if (first == L"--swat4" || first == L"--tss") args.erase(args.begin());
+    return Launch(game, args);
 }

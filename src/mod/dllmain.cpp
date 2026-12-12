@@ -8,6 +8,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "borderless.h"
 #include "d3d.h"
 #include "display.h"
 #include "engine.h"
@@ -43,6 +44,7 @@ bool Init(HMODULE self) {
     if (testing && !EnableTestMode(home)) return false;
     engine::Install();
     display::Install();
+    borderless::Install();
     if (!net::Install(testing)) return false;
     if (!d3d::Install(testing) && testing) return false;
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;

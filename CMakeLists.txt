@@ -28,11 +28,11 @@ add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/la
                src/launcher/brand.cpp src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "SWAT 4")
 target_link_options(launcher PRIVATE /MANIFEST:NO)
-target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 comctl32)
+target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32)
 
 # The mod: loaded into the game by the launcher before the game's own code runs.
 add_library(mod SHARED src/mod/dllmain.cpp src/mod/vfs.cpp src/mod/registry.cpp src/mod/testmode.cpp
-            src/mod/net.cpp src/mod/steam.cpp src/mod/d3d.cpp src/mod/engine.cpp src/mod/display.cpp)
+            src/mod/net.cpp src/mod/steam.cpp src/mod/d3d.cpp src/mod/engine.cpp src/mod/display.cpp src/mod/borderless.cpp)
 set_target_properties(mod PROPERTIES OUTPUT_NAME "swat4online" PREFIX "")
 target_link_libraries(mod PRIVATE common minhook d3d9 ws2_32 gdi32 shell32 shlwapi advapi32 user32 ole32 uuid)
 

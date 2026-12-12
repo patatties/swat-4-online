@@ -37,6 +37,7 @@ De centrale bron is `AGENTS.md` in [gamesdev-tracker](https://github.com/patatti
 
 - **Resoluties:** games kunnen overweg met moderne resoluties, ook widescreen en ultrawide. Test in elk geval
   3440x1440 (Peters scherm): de beeldhoek klopt, en menu's en HUD worden niet uitgerekt.
+- **Schermresolutie van Windows:** een game verandert die nooit. Volledig scherm is een venster zonder rand.
 - **Framerates:** games draaien op moderne framerates, zonder dat het spel sneller loopt.
 - **Icoon:** elke .exe die we maken, heeft het icoon van het spel. Een publieke release-exe bevat het
   originele icoon niet; de launcher haalt het dan uit het spel van de gebruiker.
@@ -69,4 +70,5 @@ De centrale bron is `AGENTS.md` in [gamesdev-tracker](https://github.com/patatti
   legaal verkregen kopie van het spel.
 - **Gerepackte exe's:** de privé-repack naar één .exe (+ .bin) bevat gamebestanden en wordt daarom nooit in
   deze repo of in publieke GitHub-releases gezet. Publieke releases bevatten alleen onze eigen bestanden.
+- **Eén spel:** de exe start alleen The Stetchkov Syndicate, zonder keuze. Dat spel bevat SWAT 4 (Peter, 2026-12-12).
 - **Steam:** SWAT 4 is niet Steam-native; gebruik Spacewar (AppID 480) voor lobby's en de lobby-browser.
