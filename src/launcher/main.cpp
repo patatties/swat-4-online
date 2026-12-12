@@ -2,7 +2,8 @@
 // "SWAT 4.bin" next to it.
 //
 //   SWAT 4.exe [arguments]              play
-//   SWAT 4.exe --swat4 [arguments]      start the original SWAT 4 instead
+//   SWAT 4.exe --original [arguments]   start the original SWAT 4 instead
+//   (--swat4 and --tss, as TwoFly sends them, both start the normal game)
 //   SWAT 4.exe --debug [arguments]      the same, with a detailed log
 //   SWAT 4.exe --feedback               the form that prepares a GitHub issue
 //   SWAT 4.exe --pack <game> [<mod>]    build "<exe name>.bin" from your own game folder
@@ -376,8 +377,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     update::CleanupOldLauncher();
     if (!RunUpdates()) return 0;
 
-    const Game& game = first == L"--swat4" ? kSwat4 : kTss;
-    if (first == L"--swat4" || first == L"--tss") args.erase(args.begin());
+    const Game& game = first == L"--original" ? kSwat4 : kTss;
+    if (first == L"--original" || first == L"--swat4" || first == L"--tss") args.erase(args.begin());
     feedback::AfterCrash(util::MyGamesDir() + L"\\" + game.dir, util::Widen(SWAT4ONLINE_VERSION));
     return Launch(game, args);
 }

@@ -43,7 +43,7 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 
 ## Hoe het werkt
 
-- `SWAT 4.exe` start altijd The Stetchkov Syndicate, want daar zit SWAT 4 in. Met `--swat4` start je het oorspronkelijke spel.
+- `SWAT 4.exe` start altijd The Stetchkov Syndicate, want daar zit SWAT 4 in. Met `--original` start je het oorspronkelijke spel, met de Career van 13 missies.
 - `SWAT 4.bin` bevat het spel. Alleen programma's en DLL's worden uitgepakt, naar `Documenten\My Games\SWAT 4\cache`.
 - De mod leest alle andere spelbestanden rechtstreeks uit de `.bin` en zet alles wat het spel schrijft in `Documenten\My Games\SWAT 4`.
 - Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.

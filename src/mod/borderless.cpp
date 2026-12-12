@@ -23,6 +23,17 @@ int g_width = 0, g_height = 0;  // the picture itself
 bool g_bars = false;
 bool g_focusChange = false;
 
+// The game minimises its window when it loses the focus, as exclusive full screen needs. The
+// original SWAT 4 does that already while it starts, and then stays minimised.
+decltype(&ShowWindow) oShowWindow;
+BOOL WINAPI hkShowWindow(HWND w, int how) {
+    if (g_on && w == g_window && (how == SW_MINIMIZE || how == SW_SHOWMINIMIZED || how == SW_SHOWMINNOACTIVE || how == SW_FORCEMINIMIZE)) {
+        util::Debug("venster: minimaliseren tegengehouden");
+        return TRUE;
+    }
+    return oShowWindow(w, how);
+}
+
 LRESULT CALLBACK WindowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto game = [&] {
         return IsWindowUnicode(w) ? CallWindowProcW(g_gameProc, w, msg, wp, lp) : CallWindowProcA(g_gameProc, w, msg, wp, lp);
@@ -268,6 +279,7 @@ void FillTable() {
 
 bool Install() {
     bool ok = HookApi(L"gdi32.dll", "SetDeviceGammaRamp", &hkSetDeviceGammaRamp, &oSetDeviceGammaRamp);
+    ok &= HookApi(L"user32.dll", "ShowWindow", &hkShowWindow, &oShowWindow);
     ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsA", &NoChangeA, &oChangeA);
     ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsW", &NoChangeW, &oChangeW);
     ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsExA", &NoChangeExA, &oChangeExA);

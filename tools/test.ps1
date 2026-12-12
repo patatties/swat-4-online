@@ -26,7 +26,7 @@ switch ($Do) {
         $env:SWAT4ONLINE_TESTMODE = "1"; $env:SWAT4ONLINE_HOME = $TestHome; $env:SWAT4ONLINE_NOUPDATE = "1"
         $env:SWAT4ONLINE_TESTPEER = $(if ($Peer) { "$Peer" } else { $null }); $env:SWAT4ONLINE_TESTSTEAM = $(if ($Steam) { "1" } else { $null })
         $env:SWAT4ONLINE_TESTSCREEN = $(if ($Screen) { $Screen } else { $null })
-        $p = Start-Process "$Out\SWAT 4.exe" -ArgumentList "--$Game $GameArgs" -PassThru; $null = $p.Handle; $p.WaitForExit()
+        $p = Start-Process "$Out\SWAT 4.exe" -ArgumentList "$(if ($Game -eq "swat4") { "--original" } else { "--tss" }) $GameArgs" -PassThru; $null = $p.Handle; $p.WaitForExit()
         if ($p.ExitCode) { Get-Content "$TestHome\logs\launcher.log", "$TestHome\logs\mod.log" -Tail 5; throw "starten mislukt ($($p.ExitCode))" }
         $line = Get-Content "$TestHome\logs\launcher.log" -Tail 1
         if ($line -notmatch 'pid (\d+)') { throw "geen pid: $line" }

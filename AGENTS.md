@@ -70,5 +70,5 @@ De centrale bron is `AGENTS.md` in [gamesdev-tracker](https://github.com/patatti
   legaal verkregen kopie van het spel.
 - **Gerepackte exe's:** de privé-repack naar één .exe (+ .bin) bevat gamebestanden en wordt daarom nooit in
   deze repo of in publieke GitHub-releases gezet. Publieke releases bevatten alleen onze eigen bestanden.
-- **Eén spel:** de exe start alleen The Stetchkov Syndicate, zonder keuze. Dat spel bevat SWAT 4 (Peter, 2026-12-12).
+- **Eén spel:** de exe start alleen The Stetchkov Syndicate, zonder keuze. Dat spel bevat SWAT 4 (Peter, 2026-12-12). TwoFly stuurt `--swat4` en `--tss`; allebei starten ze dat spel. Alleen `--original` start het basisspel.
 - **Steam:** SWAT 4 is niet Steam-native; gebruik Spacewar (AppID 480) voor lobby's en de lobby-browser.
