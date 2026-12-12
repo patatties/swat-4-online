@@ -1,3 +1,8 @@
 #pragma once
-// SWAT4ONLINE_TESTMODE=1: no sound, and never take focus, mouse or keyboard.
-void EnableTestMode();
+#include <string>
+
+// The invisible desktop the launcher starts background tests on.
+constexpr wchar_t kTestDesktop[] = L"swat4-online-test";
+
+// Returns false when the game could disturb the user; it must not run then.
+bool EnableTestMode(const std::wstring& home);

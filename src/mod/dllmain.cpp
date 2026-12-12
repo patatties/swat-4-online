@@ -25,7 +25,7 @@ bool Init(HMODULE self) {
     if (!registry::Install(home)) return false;
     SetProcessDPIAware();
     wchar_t test[8] = {};
-    if (GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
+    if (GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1' && !EnableTestMode(home)) return false;
     return MH_EnableHook(MH_ALL_HOOKS) == MH_OK;
 }
 

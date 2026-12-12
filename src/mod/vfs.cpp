@@ -208,6 +208,14 @@ HANDLE WINAPI hkCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_
 
     std::wstring home = HomePath(rel);
     if (WantsWrite(access, disposition)) {
+        if ((flags & FILE_FLAG_BACKUP_SEMANTICS) && disposition == OPEN_EXISTING && !RealExists(home)) {
+            // The game opens its own folder for writing to see whether it may write there.
+            const DWORD a = RealAttr(BasePath(rel));
+            if (g_index.IsDirectory(DatKey(rel)) || (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))) {
+                EnsureParent(home);
+                oCreateDirectoryW(home.c_str(), nullptr);
+            }
+        }
         if (disposition == OPEN_EXISTING || disposition == OPEN_ALWAYS || disposition == TRUNCATE_EXISTING)
             if (disposition != TRUNCATE_EXISTING) CopyUp(rel);
         EnsureParent(home);

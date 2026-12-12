@@ -17,6 +17,7 @@
 
 #include "../common/dat.h"
 #include "../common/util.h"
+#include "../mod/testmode.h"
 #include "brand.h"
 #include "pack.h"
 #include "update.h"
@@ -210,9 +211,14 @@ int Launch(const Game& game, const std::vector<std::wstring>& passArgs) {
     for (const std::wstring& a : passArgs) cmd += L" " + QuoteArg(a);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
+    std::wstring desktop = kTestDesktop;
     if (EnvOn(L"SWAT4ONLINE_TESTMODE")) {
-        si.dwFlags = STARTF_USESHOWWINDOW;
-        si.wShowWindow = SW_SHOWNOACTIVATE;
+        // Background tests run on an invisible desktop. It lives as long as the game uses it.
+        if (!CreateDesktopW(desktop.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr)) {
+            Fail(L"Het testbureaublad kan niet gemaakt worden.");
+            return 1;
+        }
+        si.lpDesktop = desktop.data();
     }
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(gameExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
