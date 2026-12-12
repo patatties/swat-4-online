@@ -13,6 +13,8 @@
 #include <windows.h>
 #include <audiopolicy.h>
 #include <d3d9.h>
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
 #include <mmdeviceapi.h>
 
 #include <cstdio>
@@ -58,6 +60,10 @@ HWND WINAPI FakeForeground() {
     HWND w = oGetForegroundWindow();
     return w ? w : g_window;
 }
+decltype(&mouse_event) oMouseEvent;
+decltype(&SendInput) oSendInput;
+void WINAPI NoMouseEvent(DWORD, DWORD, DWORD, DWORD, ULONG_PTR) {}
+UINT WINAPI NoSendInput(UINT n, LPINPUT, int) { return n; }
 LONG WINAPI NoChangeA(DEVMODEA*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeW(DEVMODEW*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeExA(LPCSTR, DEVMODEA*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
@@ -249,6 +255,82 @@ IDirect3D9* WINAPI hkDirect3DCreate9(UINT sdk) {
     return d3d;
 }
 
+// ---- DirectInput mouse ----------------------------------------------------------------
+// The real mouse belongs to the user, so the game only ever sees what the test script sends.
+std::mutex g_inputLock;
+std::vector<DIDEVICEOBJECTDATA> g_mouseData;  // buffered events, oldest first
+LONG g_mouseX = 0, g_mouseY = 0;              // movement since the last GetDeviceState
+BYTE g_buttons[8] = {};
+DWORD g_sequence = 0;
+HANDLE g_inputEvent = nullptr;
+
+void MouseEvent(DWORD offset, DWORD data) {
+    std::lock_guard<std::mutex> lock(g_inputLock);
+    DIDEVICEOBJECTDATA d{};
+    d.dwOfs = offset;
+    d.dwData = data;
+    d.dwTimeStamp = GetTickCount();
+    d.dwSequence = ++g_sequence;
+    g_mouseData.push_back(d);
+    if (offset == DIMOFS_X) g_mouseX += static_cast<LONG>(data);
+    if (offset == DIMOFS_Y) g_mouseY += static_cast<LONG>(data);
+    if (offset >= DIMOFS_BUTTON0 && offset < DIMOFS_BUTTON0 + 8) g_buttons[offset - DIMOFS_BUTTON0] = static_cast<BYTE>(data);
+    if (g_inputEvent) SetEvent(g_inputEvent);
+}
+
+using DiDevice = IDirectInputDevice8W;
+HRESULT(STDMETHODCALLTYPE* oAcquire)(DiDevice*);
+HRESULT(STDMETHODCALLTYPE* oGetState)(DiDevice*, DWORD, LPVOID);
+HRESULT(STDMETHODCALLTYPE* oGetData)(DiDevice*, DWORD, LPDIDEVICEOBJECTDATA, LPDWORD, DWORD);
+HRESULT(STDMETHODCALLTYPE* oSetEvent)(DiDevice*, HANDLE);
+HRESULT(STDMETHODCALLTYPE* oSetCoop)(DiDevice*, HWND, DWORD);
+HRESULT(STDMETHODCALLTYPE* oDiCreateDevice)(IDirectInput8W*, REFGUID, DiDevice**, LPUNKNOWN);
+HRESULT(WINAPI* oDirectInput8Create)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
+
+HRESULT STDMETHODCALLTYPE hkAcquire(DiDevice*) { return DI_OK; }
+HRESULT STDMETHODCALLTYPE hkSetCoop(DiDevice*, HWND, DWORD) { return DI_OK; }
+HRESULT STDMETHODCALLTYPE hkSetEvent(DiDevice*, HANDLE e) {
+    g_inputEvent = e;
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE hkGetState(DiDevice*, DWORD size, LPVOID out) {
+    ZeroMemory(out, size);
+    std::lock_guard<std::mutex> lock(g_inputLock);
+    if (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) {
+        auto* m = static_cast<DIMOUSESTATE*>(out);
+        m->lX = g_mouseX;
+        m->lY = g_mouseY;
+        g_mouseX = g_mouseY = 0;
+        CopyMemory(m->rgbButtons, g_buttons, 4);
+    }
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE hkGetData(DiDevice*, DWORD size, LPDIDEVICEOBJECTDATA out, LPDWORD count, DWORD flags) {
+    std::lock_guard<std::mutex> lock(g_inputLock);
+    const DWORD n = *count < g_mouseData.size() ? *count : static_cast<DWORD>(g_mouseData.size());
+    if (out)
+        for (DWORD i = 0; i < n; ++i) CopyMemory(reinterpret_cast<BYTE*>(out) + static_cast<size_t>(i) * size, &g_mouseData[i], size);
+    if (!(flags & DIGDD_PEEK)) g_mouseData.erase(g_mouseData.begin(), g_mouseData.begin() + n);
+    *count = n;
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE hkDiCreateDevice(IDirectInput8W* di, REFGUID id, DiDevice** out, LPUNKNOWN outer) {
+    HRESULT hr = oDiCreateDevice(di, id, out, outer);
+    if (SUCCEEDED(hr) && out && *out && !oAcquire) {
+        HookVtable(*out, 7, &hkAcquire, &oAcquire);
+        HookVtable(*out, 9, &hkGetState, &oGetState);
+        HookVtable(*out, 10, &hkGetData, &oGetData);
+        HookVtable(*out, 12, &hkSetEvent, &oSetEvent);
+        HookVtable(*out, 13, &hkSetCoop, &oSetCoop);
+    }
+    return hr;
+}
+HRESULT WINAPI hkDirectInput8Create(HINSTANCE inst, DWORD version, REFIID iid, LPVOID* out, LPUNKNOWN outer) {
+    HRESULT hr = oDirectInput8Create(inst, version, iid, out, outer);
+    if (SUCCEEDED(hr) && out && *out && !oDiCreateDevice) HookVtable(*out, 3, &hkDiCreateDevice, &oDiCreateDevice);
+    return hr;
+}
+
 // ---- commands from scripts ------------------------------------------------------------
 void Key(WPARAM vk, bool down) {
     const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC)) << 16;
@@ -271,10 +353,19 @@ void Run(const std::string& line) {
         PostMessageA(g_window, WM_MOUSEMOVE, 0, at);
         if (cmd == "click") {
             Sleep(250);
+            MouseEvent(DIMOFS_BUTTON0, 0x80);
             PostMessageA(g_window, WM_LBUTTONDOWN, MK_LBUTTON, at);
             Sleep(120);
+            MouseEvent(DIMOFS_BUTTON0, 0);
             PostMessageA(g_window, WM_LBUTTONUP, 0, at);
         }
+    } else if (cmd == "turn" && std::sscanf(line.c_str(), "%*s %d %d", &x, &y) == 2) {
+        MouseEvent(DIMOFS_X, static_cast<DWORD>(x));
+        MouseEvent(DIMOFS_Y, static_cast<DWORD>(y));
+    } else if (cmd == "hold" && std::sscanf(line.c_str(), "%*s %i %d", &x, &y) == 2) {
+        Key(static_cast<WPARAM>(x), true);
+        Sleep(static_cast<DWORD>(y));
+        Key(static_cast<WPARAM>(x), false);
     } else if (cmd == "key" && std::sscanf(line.c_str(), "%*s %i", &x) == 1) {
         Key(static_cast<WPARAM>(x), true);
         Sleep(80);
@@ -340,6 +431,9 @@ bool EnableTestMode(const std::wstring& home) {
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExA", &NoChangeExA, &oChangeExA);
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExW", &NoChangeExW, &oChangeExW);
     ok &= Hook(L"ws2_32.dll", "bind", &LoopbackBind, &oBind);
+    ok &= Hook(L"dinput8.dll", "DirectInput8Create", &hkDirectInput8Create, &oDirectInput8Create);
+    ok &= Hook(L"user32.dll", "mouse_event", &NoMouseEvent, &oMouseEvent);
+    ok &= Hook(L"user32.dll", "SendInput", &NoSendInput, &oSendInput);
     ok &= Hook(L"d3d9.dll", "Direct3DCreate9", &hkDirect3DCreate9, &oDirect3DCreate9);
     if (!ok) return false;  // never run half protected
     CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
