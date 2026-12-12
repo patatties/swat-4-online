@@ -103,6 +103,26 @@ bool ExtractEntry(HANDLE datFile, const dat::Entry& e, const std::wstring& targe
     return MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
+// The game may use 2 GB of memory, as programs from 2005 do. Large screens need more than that;
+// this flag in the program file makes it 4 GB.
+void AllowMoreMemory(const std::wstring& exe) {
+    HANDLE f = CreateFileW(exe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;  // the game is running: done before
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS32 nt{};
+    DWORD got = 0;
+    if (ReadFile(f, &dos, sizeof(dos), &got, nullptr) && got == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        SetFilePointer(f, dos.e_lfanew, nullptr, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+        ReadFile(f, &nt, sizeof(nt), &got, nullptr) && got == sizeof(nt) && nt.Signature == IMAGE_NT_SIGNATURE &&
+        !(nt.FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)) {
+        const WORD flags = nt.FileHeader.Characteristics | IMAGE_FILE_LARGE_ADDRESS_AWARE;
+        const LONG at = dos.e_lfanew + offsetof(IMAGE_NT_HEADERS32, FileHeader.Characteristics);
+        SetFilePointer(f, at, nullptr, FILE_BEGIN);
+        WriteFile(f, &flags, sizeof(flags), &got, nullptr);
+    }
+    CloseHandle(f);
+}
+
 // Writes executables, DLLs and small files to MyGames\cache, only when they changed.
 bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::wstring& cacheDir) {
     util::CreateDirs(cacheDir);
@@ -235,6 +255,7 @@ int Launch(const Game& game, const std::vector<std::wstring>& passArgs) {
         Fail(L"Kan de spelbestanden niet klaarzetten in:\n" + cache);
         return 1;
     }
+    AllowMoreMemory(gameExe);
     util::WriteTextFile(cache + L"\\swat4online.cfg",
                         "bin=" + util::Narrow(bin) + "\nhome=" + util::Narrow(myGames) + "\n");
     SetEnvironmentVariableW(L"SteamAppId", L"480");
@@ -311,7 +332,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (args.size() < 2 || IsSingle()) return 2;
         const std::wstring stub = args[1] + L".launcher", icon = args[1] + L".icon";
         int rc = CopyFileW(util::ModulePath(nullptr).c_str(), stub.c_str(), FALSE) ? 0 : 6;
-        if (rc == 0 && ExtractOne(BinPath(), kSwat4.exe, icon)) BrandWithIcon(icon, stub);
+        if (rc == 0) rc = ExtractOne(BinPath(), kSwat4.exe, icon) ? BrandWithIcon(icon, stub) : 7;
         if (rc == 0) rc = BuildSingle(stub, BinPath(), args[1]);
         DeleteFileW(stub.c_str());
         DeleteFileW(icon.c_str());

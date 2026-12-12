@@ -33,6 +33,14 @@ De centrale bron is `AGENTS.md` in [gamesdev-tracker](https://github.com/patatti
 - **GitHub-releases:** games waar we aan werken en die we modden, passen nieuwe releases via hun GitHub
   automatisch toe.
 
+## Moderne schermen
+
+- **Resoluties:** games kunnen overweg met moderne resoluties, ook widescreen en ultrawide. Test in elk geval
+  3440x1440 (Peters scherm): de beeldhoek klopt, en menu's en HUD worden niet uitgerekt.
+- **Framerates:** games draaien op moderne framerates, zonder dat het spel sneller loopt.
+- **Icoon:** elke .exe die we maken, heeft het icoon van het spel. Een publieke release-exe bevat het
+  originele icoon niet; de launcher haalt het dan uit het spel van de gebruiker.
+
 ## Repacken naar één executable
 
 - Games waar we aan werken, pakken we voor privédoeleinden samen tot één executable, zodat ze makkelijk te

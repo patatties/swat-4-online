@@ -1,5 +1,5 @@
 ﻿# Stuurt een achtergrondtest aan. Het spel draait op een onzichtbaar bureaublad, zonder geluid of muis.
-#   test.ps1 start [-Game swat4|tss] [-Out <map met SWAT 4.exe>] [-TestHome <profielmap>] [-GameArgs ...] [-Peer 1..4] [-Steam]
+#   test.ps1 start [-Game swat4|tss] [-Out <map met SWAT 4.exe>] [-TestHome <profielmap>] [-GameArgs ...] [-Peer 1..4] [-Steam] [-Screen 3440x1440]
 #   test.ps1 send "click 400 300" "wait 500" "shot menu.bmp"
 #   test.ps1 shot -Name menu.png     (wacht op de afdruk en zet hem om naar png)
 #   test.ps1 status | stop
@@ -7,7 +7,7 @@ param(
     [Parameter(Position = 0)][string]$Do = "status",
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Lines,
     [string]$Game = "swat4", [string]$Out = "C:\swat4work\out", [string]$TestHome = "C:\swat4work\home",
-    [string]$Name = "shot.png", [string]$GameArgs = "", [int]$Peer = 0, [switch]$Steam
+    [string]$Name = "shot.png", [string]$GameArgs = "", [int]$Peer = 0, [switch]$Steam, [string]$Screen = ""
 )
 $ErrorActionPreference = "Stop"
 $test = "$TestHome\test"
@@ -25,6 +25,7 @@ switch ($Do) {
         New-Item -ItemType Directory -Force $test | Out-Null
         $env:SWAT4ONLINE_TESTMODE = "1"; $env:SWAT4ONLINE_HOME = $TestHome; $env:SWAT4ONLINE_NOUPDATE = "1"
         $env:SWAT4ONLINE_TESTPEER = $(if ($Peer) { "$Peer" } else { $null }); $env:SWAT4ONLINE_TESTSTEAM = $(if ($Steam) { "1" } else { $null })
+        $env:SWAT4ONLINE_TESTSCREEN = $(if ($Screen) { $Screen } else { $null })
         $p = Start-Process "$Out\SWAT 4.exe" -ArgumentList "--$Game $GameArgs" -PassThru; $null = $p.Handle; $p.WaitForExit()
         if ($p.ExitCode) { Get-Content "$TestHome\logs\launcher.log", "$TestHome\logs\mod.log" -Tail 5; throw "starten mislukt ($($p.ExitCode))" }
         $line = Get-Content "$TestHome\logs\launcher.log" -Tail 1

@@ -24,6 +24,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "engine.h"
 #include "steam.h"
 
 namespace {
@@ -289,6 +290,12 @@ void Run(const std::string& line) {
     } else if (cmd == "turn" && std::sscanf(line.c_str(), "%*s %d %d", &x, &y) == 2) {
         MouseEvent(DIMOFS_X, static_cast<DWORD>(x));
         MouseEvent(DIMOFS_Y, static_cast<DWORD>(y));
+    } else if (cmd == "rclick") {
+        MouseEvent(DIMOFS_BUTTON1, 0x80);
+        PostMessageA(g_window, WM_RBUTTONDOWN, MK_RBUTTON, 0);
+        Sleep(120);
+        MouseEvent(DIMOFS_BUTTON1, 0);
+        PostMessageA(g_window, WM_RBUTTONUP, 0, 0);
     } else if (cmd == "hold" && std::sscanf(line.c_str(), "%*s %i %d", &x, &y) == 2) {
         Key(static_cast<WPARAM>(x), true);
         Sleep(static_cast<DWORD>(y));
@@ -303,6 +310,8 @@ void Run(const std::string& line) {
         Sleep(static_cast<DWORD>(x));
     } else if (cmd == "invite" && std::sscanf(line.c_str(), "%*s %d", &x) == 1) {
         steam::TestInvite(x);
+    } else if (cmd == "exec" && std::sscanf(line.c_str(), "%*s %399[^\r\n]", text) == 1) {
+        engine::Command(util::Widen(text));
     } else if (cmd == "quit") {
         PostMessageA(g_window, WM_CLOSE, 0, 0);
     }
@@ -343,16 +352,35 @@ bool Hook(const wchar_t* module, const char* name, T detour, T* original) {
 namespace testmode {
 
 // Plain Direct3D 9 refuses to work on an invisible desktop, the Ex variant does not.
+// SWAT4ONLINE_TESTSCREEN=3440x1440 pretends that the screen has this size: it takes the place of
+// the last mode in the list.
+using EnumModesFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DFORMAT, UINT, D3DDISPLAYMODE*);
+EnumModesFn oEnumModes;
+HRESULT STDMETHODCALLTYPE hkEnumModes(IDirect3D9* d3d, UINT adapter, D3DFORMAT format, UINT mode, D3DDISPLAYMODE* out) {
+    const HRESULT hr = oEnumModes(d3d, adapter, format, mode, out);
+    wchar_t size[32] = {};
+    int w = 0, h = 0;
+    if (SUCCEEDED(hr) && mode + 1 == d3d->GetAdapterModeCount(adapter, format) &&
+        GetEnvironmentVariableW(L"SWAT4ONLINE_TESTSCREEN", size, 32) && swscanf(size, L"%dx%d", &w, &h) == 2) {
+        out->Width = static_cast<UINT>(w);
+        out->Height = static_cast<UINT>(h);
+    }
+    return hr;
+}
+
 IDirect3D9* CreateD3D(UINT sdk) {
     IDirect3D9Ex* d3d = nullptr;
-    return SUCCEEDED(Direct3DCreate9Ex(sdk, &d3d)) ? d3d : nullptr;
+    if (FAILED(Direct3DCreate9Ex(sdk, &d3d))) return nullptr;
+    if (!oEnumModes) HookVtable(d3d, 7, &hkEnumModes, &oEnumModes);
+    return d3d;
 }
+
 
 void ForceWindowed(D3DPRESENT_PARAMETERS* p, HWND focus) {
     if (!p->Windowed && p->BackBufferFormat != D3DFMT_A8R8G8B8) p->BackBufferFormat = D3DFMT_UNKNOWN;
     p->Windowed = TRUE;
     p->FullScreen_RefreshRateInHz = 0;
-    p->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    p->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     if (p->hDeviceWindow || focus) g_window = p->hDeviceWindow ? p->hDeviceWindow : focus;
 }
 

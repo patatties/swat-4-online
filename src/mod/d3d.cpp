@@ -11,6 +11,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "display.h"
 #include "engine.h"
 #include "steam.h"
 #include "testmode.h"
@@ -112,6 +113,12 @@ void DrawLabels(IDirect3DDevice9* dev) {
         const int size = h > 768 ? 11 * h / 768 : 11, margin = size * 2 / 3;
         static Line label, message;
         if (inMenu) {
+            // The rooms behind the menus are not finished beyond 16:9.
+            const int side = (w - h * 16 / 9) / 2;
+            if (side > 1) {
+                const D3DRECT bars[] = {{0, 0, side, h}, {w - side, 0, w, h}};
+                dev->Clear(2, bars, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
+            }
             Rasterise(&label, std::wstring(L"swat4-online ") + util::Widen(SWAT4ONLINE_VERSION) +
                                   (steam::Ready() ? L"  |  Steam" : L""), size);
             Draw(dev, label, w - label.width - margin, h - label.height - margin, 0xFF8C8C8C);
@@ -128,15 +135,30 @@ void DrawLabels(IDirect3DDevice9* dev) {
     if (back) back->Release();
 }
 
+// Every five minutes, so that the log of a long session shows whether something leaks.
+void LogMemory() {
+    static DWORD last = GetTickCount();
+    if (GetTickCount() - last < 5 * 60 * 1000) return;
+    last = GetTickCount();
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof(m);
+    DWORD handles = 0;
+    GlobalMemoryStatusEx(&m);
+    GetProcessHandleCount(GetCurrentProcess(), &handles);
+    util::Log(L"mod", "geheugen: " + std::to_string((m.ullTotalVirtual - m.ullAvailVirtual) >> 20) + " van " +
+                          std::to_string(m.ullTotalVirtual >> 20) + " MB, " + std::to_string(handles) + " handles");
+}
+
 HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* s, const RECT* d, HWND w, const RGNDATA* r) {
     engine::Pump();
+    LogMemory();
     DrawLabels(dev);
     if (g_testing) testmode::BeforePresent(dev);
     return oPresent(dev, s, d, w, r);
 }
 
 HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
-    if (g_testing) testmode::ForceWindowed(p, nullptr);
+    if (g_testing) testmode::ForceWindowed(p, nullptr); else display::FixRefreshRate(p);
     return oReset(dev, p);
 }
 
@@ -149,10 +171,10 @@ void HookVtable(void* object, int slot, T detour, T* original) {
 
 HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
                                          D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
-    if (g_testing) testmode::ForceWindowed(p, focus);
+    if (g_testing) testmode::ForceWindowed(p, focus); else display::FixRefreshRate(p);
     const HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
     util::Log(L"mod", "beeld: " + std::to_string(p->BackBufferWidth) + "x" + std::to_string(p->BackBufferHeight) +
-                          (p->Windowed ? " venster" : " volledig scherm") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
+                          (p->Windowed ? std::string(" venster") : " volledig scherm, " + std::to_string(p->FullScreen_RefreshRateInHz) + " Hz") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
     if (SUCCEEDED(hr) && out && *out && !oReset) {
         HookVtable(*out, 16, &hkReset, &oReset);
         HookVtable(*out, 17, &hkPresent, &oPresent);

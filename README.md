@@ -7,6 +7,7 @@ vertrouwde interface.
 
 - Courante LAN- en Steam-multiplayer, via Spacewar (AppID 480), met een lobby-browser om lopende games te vinden.
 - Het versienummer van de mod staat klein in het main menu.
+- Moderne resoluties (ook ultrawide) en framerates.
 - Automatische updates via GitHub-releases bij het starten.
 
 ## Wat je nodig hebt
@@ -51,6 +52,13 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 - Wie een LAN-spel host terwijl Steam draait, maakt ook een openbare Steam-lobby. Zet een wachtwoord op het spel om het besloten te houden.
 - Het versienummer staat rechtsonder in de menu's.
 
+### Beeld
+
+- Bij de eerste start kiest het spel de resolutie van je scherm. Onder Settings, Video staan alle resoluties van dat scherm.
+- Op een breed scherm zie je meer links en rechts, met dezelfde hoogte als op 4:3. Menu's en HUD staan onvervormd in het midden.
+- De framerate volgt de verversingssnelheid van je scherm, ook online. Zet `fps_limit` in `Documenten\My Games\SWAT 4\swat4online.ini` op een getal voor een andere limiet, of op `-1` voor het oude gedrag.
+- Het spel mag 4 GB geheugen gebruiken in plaats van 2 GB.
+
 ## Testen op de achtergrond
 
 Het spel draait op een onzichtbaar bureaublad, zonder geluid, focus of muis. Er is geen risico voor wie op dezelfde pc werkt.
@@ -62,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File tools\test.ps1 stop
 ```
 
 - `-Peer 1` en `-Peer 2` (met een eigen `-TestHome`) bootsen twee Steam-spelers na. `send "invite 1"` neemt een uitnodiging aan.
+- `-Screen 3440x1440` doet alsof het scherm die resolutie heeft.
 - `-Steam` gebruikt de echte Steam. Hosten maakt dan een echte, zichtbare lobby.
 - Andere opdrachten voor `send` staan bovenin `src/mod/testmode.cpp`.
 
@@ -79,10 +88,14 @@ Getest op de achtergrond:
 - Hosten en meedoen in beide spellen, met twee spelers op een pc, zonder CD-key.
 - Een echte Steam-lobby aanmaken, en de auto-update van launcher en mod vanuit een lokale map en vanaf GitHub.
 - Alles in een exe zonder `.bin`: starten, bijwerken, en starten na een afgebroken update.
+- Menu's, HUD, zoom en teamcamera op 3440x1440 en 1920x1080, met nagebootste schermgrootte; een missie op 137 beelden per seconde.
+- Instellingen blijven bewaard na een update.
 
 Nog te testen:
 
-- Volledig scherm op een echt beeldscherm.
+- Volledig scherm op een echt beeldscherm, met de hoogste verversingssnelheid.
+- Samen spelen boven de 60 beelden per seconde.
+- Geheugengebruik in een lange sessie. In de achtergrondtest lekken bij elk beeldje twee handles in `Present`, oorzaak onbekend. `mod.log` krijgt elke vijf minuten een regel `geheugen:`.
 - Samen spelen via Steam met twee accounts, en een echte Steam-uitnodiging.
 
 "Internet" kiezen bij het hosten werkt niet: dat vraagt een CD-key en de gestopte GameSpy-servers. Kies LAN.

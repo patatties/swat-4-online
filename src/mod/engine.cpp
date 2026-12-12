@@ -67,9 +67,11 @@ bool Install() {
 
 bool InMenu() { return g_inMenu; }
 
-void Join(const std::string& address) {
+void Join(const std::string& address) { Command(L"open " + util::Widen(address)); }
+
+void Command(const std::wstring& command) {
     std::lock_guard<std::mutex> lock(g_lock);
-    g_command = L"open " + util::Widen(address);
+    g_command = command;
 }
 
 void Pump() {

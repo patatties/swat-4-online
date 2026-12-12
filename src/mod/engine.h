@@ -13,6 +13,9 @@ bool InMenu();
 // Joins a server ("a.b.c.d:port") as if the player typed it in; any thread. Runs in Pump.
 void Join(const std::string& address);
 
+// Runs a console command in Pump; any thread.
+void Command(const std::wstring& command);
+
 // Called once per frame on the game's own thread.
 void Pump();
 

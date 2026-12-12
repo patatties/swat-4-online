@@ -682,8 +682,10 @@ bool Install(const std::wstring& baseDir, const std::wstring& homeDir, const std
         util::Log(L"mod", "vfs: .dat niet geladen: " + err);
         return false;
     }
-    WIN32_FILE_ATTRIBUTE_DATA d{};
-    if (GetFileAttributesExW(g_dat.c_str(), GetFileExInfoStandard, &d)) g_datTime = d.ftLastWriteTime;
+    // One old date for every game file. With the date of the .dat, the game finds the settings of
+    // the player "out of date" after each update and starts again from Default.ini.
+    const SYSTEMTIME released{2005, 4, 5, 8};
+    SystemTimeToFileTime(&released, &g_datTime);
 
     const wchar_t* k32 = L"kernel32";
     bool ok = true;
