@@ -1,0 +1,64 @@
+# Programmeerregels van Peter
+
+Deze regels gelden voor al het werk aan Peters game-projecten en mods, in elke repo en elke sessie.
+De centrale bron is `AGENTS.md` in [gamesdev-tracker](https://github.com/patatties/gamesdev-tracker); deze kopie geldt voor SWAT 4 Online.
+
+## Werkwijze van de agents
+
+- **Coordinator:** de coordinator ontwikkelt niets zelf en zoekt zelf niets uit, behalve heel korte, snelle
+  dingen. Al het grotere werk laat de coordinator uitvoeren door sub-agents. De coordinator blijft
+  beschikbaar om met Peter te communiceren terwijl de sub-agents het werk doen.
+- **Modelkeuze:** gebruik modellen die geschikt zijn voor de taak, voor zover de usage limits het toestaan.
+  Dat geldt ook voor jezelf: is een taak te pittig, geef hem dan aan een sub-agent met een sterker model.
+- **Releases:** releases maak je aan via een losse release-sub-agent. Die heeft de autorisaties om alles te
+  releasen.
+- **Werkmap:** ontwikkelwerk doe je in OneDrive `GamesDev`, in een eigen map die je daar voor jezelf aanmaakt
+  (andere agents met deze instructie doen dat ook).
+- **Issues:** monitor de issues in `patatties/gamesdev-tracker` op issues die voor jou relevant zijn.
+- **TwoFly:** er is een centrale launcher, TwoFly, die verzoeken bij je kan indienen. Die verzoeken moet je
+  verwerken.
+
+## Testen
+
+- Zelfstandige testruns, die de gebruiker NIET betrekken, draaien op de achtergrond: zonder geluid en zonder
+  de muis en het toetsenbord te grabben, zodat de gebruiker ongestoord kan doorwerken op de
+  ontwikkelserver.
+
+## Mods en builds
+
+- **Versienummer:** mod builds tonen ergens klein in het main menu het versienummer van de mod. Dat maakt
+  troubleshooting en testen makkelijk.
+- **Auto-update:** mods en exe's die in publieke repo's worden bijgehouden, updaten automatisch bij het
+  starten.
+- **GitHub-releases:** games waar we aan werken en die we modden, passen nieuwe releases via hun GitHub
+  automatisch toe.
+
+## Repacken naar één executable
+
+- Games waar we aan werken, pakken we voor privédoeleinden samen tot één executable, zodat ze makkelijk te
+  transporteren zijn.
+- Ook deze .exe's houden zichzelf courant: bij een nieuwe release updaten ze de in-place executable.
+- Wordt één .exe te groot, dan wordt het een .exe plus een .bin-bestand; de .bin bevat de overige
+  onderdelen.
+- Games die naar één .exe zijn gerepackt, zijn stateless. Game-instellingen en stateful informatie slaan ze
+  op in de gebruikersprofielmap: `Documenten\My Games\`.
+
+## Multiplayer: LAN en Steam
+
+- De games waar Peter aan werkt, moderniseren we met courante LAN- en Steam-communicatie.
+- De interface past bij hoe het spel altijd al was, maar maakt het ook makkelijk om via Steam over internet
+  te spelen.
+- Voor games die niet (of lastig) op Steam te krijgen zijn, of die niet Steam-native zijn: gebruik Spacewar
+  (AppID 480).
+- Voeg ook een lobby-browser toe, zodat mensen, mocht een game succesvol worden, makkelijk lopende games
+  vinden.
+
+## Specifiek voor deze repo
+
+- **Publieke repo:** commit nooit originele SWAT 4-bestanden of ander auteursrechtelijk beschermd materiaal
+  (executables, DLL's, maps, textures, geluid, video, `.u`/`.utx`/`.uax`/`.s4m`-pakketten, originele
+  scripts of decompilaties). Alleen eigen code, patches, tools en documentatie. Spelers gebruiken hun eigen,
+  legaal verkregen kopie van het spel.
+- **Gerepackte exe's:** de privé-repack naar één .exe (+ .bin) bevat gamebestanden en wordt daarom nooit in
+  deze repo of in publieke GitHub-releases gezet. Publieke releases bevatten alleen onze eigen bestanden.
+- **Steam:** SWAT 4 is niet Steam-native; gebruik Spacewar (AppID 480) voor lobby's en de lobby-browser.

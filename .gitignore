@@ -1,0 +1,19 @@
+# Nooit originele gamebestanden committen
+*.exe
+*.dll
+*.bin
+*.u
+*.utx
+*.uax
+*.usx
+*.ukx
+*.umx
+*.s4m
+*.bik
+*.ini
+!tools/**/*.ini
+GameData/
+Content/
+ContentExpansion/
+build/
+dist/
