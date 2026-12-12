@@ -32,7 +32,7 @@ Nodig: Visual Studio Build Tools 2022 met C++.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
 
-Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het databestand naast de exe. `modmap` bevat `swat4online.dll`:
+Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het databestand naast de exe. `modmap` bevat `swat4online.dll` en Valves `steam_api.dll` (32-bit, niet in deze repo):
 
 ```powershell
 & "SWAT 4.exe" --pack "D:\mijn-swat4-map" "modmap"
@@ -44,10 +44,43 @@ Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het da
 - De mod leest alle andere spelbestanden rechtstreeks uit de `.bin` en zet alles wat het spel schrijft in `Documenten\My Games\SWAT 4`.
 - Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.
 - De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij.
-- Achtergrondtests: `SWAT4ONLINE_TESTMODE=1` (geen geluid, focus of muis), `SWAT4ONLINE_HOME=<map>` (apart profiel) en `SWAT4ONLINE_NOUPDATE=1`.
+
+- Steam loopt via Spacewar (AppID 480). Elke Steam-speler krijgt een virtueel adres (127.77.x.y), zodat Steam-spellen gewoon in de LAN-lijst van Join Game staan.
+- Wie een LAN-spel host terwijl Steam draait, maakt ook een openbare Steam-lobby. Zet een wachtwoord op het spel om het besloten te houden.
+- Het versienummer staat rechtsonder in de menu's.
+
+## Testen op de achtergrond
+
+Het spel draait op een onzichtbaar bureaublad, zonder geluid, focus of muis. Er is geen risico voor wie op dezelfde pc werkt.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test.ps1 start -Game tss
+powershell -ExecutionPolicy Bypass -File tools\test.ps1 shot -Name menu.png
+powershell -ExecutionPolicy Bypass -File tools\test.ps1 stop
+```
+
+- `-Peer 1` en `-Peer 2` (met een eigen `-TestHome`) bootsen twee Steam-spelers na. `send "invite 1"` neemt een uitnodiging aan.
+- `-Steam` gebruikt de echte Steam. Hosten maakt dan een echte, zichtbare lobby.
+- Andere opdrachten voor `send` staan bovenin `src/mod/testmode.cpp`.
+
+## Release maken
+
+1. Verhoog `VERSION` en draai `tools\release.ps1`. De bestanden komen in `release\<versie>`.
+2. Test de update zonder te publiceren: zet `SWAT4ONLINE_UPDATEDIR` op die map en start een oudere versie.
+3. Publiceer de drie bestanden als assets van `v<versie>`. Zet er nooit spelbestanden, de ingepakte exe of de `.bin` bij.
 
 ## Stand van zaken (2026-12-12)
 
-- Inpakken van het echte spel werkt. Beide spellen laden uit de `.bin` en starten, maar liepen in de achtergrondtest vast.
-- **Start het spel nog niet met `SWAT4ONLINE_TESTMODE=1` op een pc waar iemand werkt.** Het spel negeert `StartupFullscreen=False` en schakelt het scherm steeds naar 800x600 volledig scherm. Waarschijnlijk loopt het vast doordat de testmodus tegelijk de focus weigert.
-- Eerst nodig: de testmodus moet Direct3D 9 (`CreateDevice` en `Reset`) dwingen om in een venster te draaien. Daarna pas opnieuw testen, ook zonder testmodus.
+Getest op de achtergrond:
+
+- Hoofdmenu van beide spellen, en de trainingsmissie van SWAT 4.
+- Hosten en meedoen in beide spellen, met twee spelers op een pc, zonder CD-key.
+- Een echte Steam-lobby aanmaken, en de auto-update van launcher en mod vanuit een lokale map.
+
+Nog te testen:
+
+- Volledig scherm op een echt beeldscherm.
+- Samen spelen via Steam met twee accounts, en een echte Steam-uitnodiging.
+- Updaten vanaf GitHub.
+
+"Internet" kiezen bij het hosten werkt niet: dat vraagt een CD-key en de gestopte GameSpy-servers. Kies LAN.

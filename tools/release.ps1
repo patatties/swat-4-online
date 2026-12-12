@@ -1,0 +1,21 @@
+﻿# Zet de bestanden van een release klaar in release\<versie>. Publiceert niets.
+#   powershell -ExecutionPolicy Bypass -File tools\release.ps1
+# Alleen eigen bestanden: nooit spelbestanden, nooit de ingepakte exe of .bin.
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content "$root\VERSION" -TotalCount 1).Trim()
+& "$PSScriptRoot\build.ps1"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$out = "$root\release\$version"
+if (Test-Path $out) { Remove-Item -Recurse -Force $out -Confirm:$false }
+New-Item -ItemType Directory $out | Out-Null
+Copy-Item "$root\build\Release\SWAT 4.exe" "$out\swat4-online-launcher.exe"
+Copy-Item "$root\build\Release\swat4online.dll" "$out\swat4online.dll"
+function Get-Line([string]$file) { "{0} {1}" -f (Get-FileHash "$out\$file" -Algorithm SHA256).Hash.ToLower(), (Get-Item "$out\$file").Length }
+$lines = @(
+    "version $version"
+    "file $(Get-Line 'swat4online.dll') __mod__\swat4online.dll swat4online.dll"
+    "launcher $version $(Get-Line 'swat4-online-launcher.exe') swat4-online-launcher.exe"
+)
+[IO.File]::WriteAllText("$out\mod-manifest.txt", ($lines -join "`n") + "`n")
+Get-ChildItem $out | Select-Object Name, Length

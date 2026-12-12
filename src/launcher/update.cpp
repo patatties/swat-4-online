@@ -34,6 +34,13 @@ const wchar_t kAssetPrefix[] = L"/patatties/swat4-online/releases/latest/downloa
 constexpr DWORD kTimeoutMs = 3000;
 
 bool HttpGet(const std::wstring& path, std::string* body, size_t maxBytes) {
+    // For tests: a local folder with the assets of a release that is not published yet.
+    wchar_t dir[MAX_PATH];
+    const DWORD dirLen = GetEnvironmentVariableW(L"SWAT4ONLINE_UPDATEDIR", dir, MAX_PATH);
+    if (dirLen > 0 && dirLen < MAX_PATH) {
+        *body = util::ReadTextFile(std::wstring(dir) + L"\\" + path.substr(path.find_last_of(L'/') + 1));
+        return !body->empty() && body->size() <= maxBytes;
+    }
     HINTERNET session = WinHttpOpen(L"swat4-online-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {

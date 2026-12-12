@@ -17,3 +17,6 @@ Content/
 ContentExpansion/
 build/
 dist/
+
+# Klaargezette releases
+release/
