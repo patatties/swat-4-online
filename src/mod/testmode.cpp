@@ -24,6 +24,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "steam.h"
 
 namespace {
 
@@ -99,31 +100,7 @@ DWORD WINAPI MuteLoop(LPVOID) {
 }
 
 // ---- Direct3D 9 -----------------------------------------------------------------------
-using CreateFn = IDirect3D9*(WINAPI*)(UINT);
-using CreateDeviceFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
-                                                   IDirect3DDevice9**);
-using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
-using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
-CreateFn oDirect3DCreate9;
-CreateDeviceFn oCreateDevice;
-ResetFn oReset;
-PresentFn oPresent;
 volatile LONG g_frames = 0;
-
-void LogParams(const char* what, const D3DPRESENT_PARAMETERS* p, HRESULT hr) {
-    char line[200];
-    std::snprintf(line, sizeof(line), "testmodus: %s %ux%u formaat %d -> 0x%08lX", what, p->BackBufferWidth,
-                  p->BackBufferHeight, p->BackBufferFormat, static_cast<unsigned long>(hr));
-    util::Log(L"mod", line);
-}
-
-void ForceWindowed(D3DPRESENT_PARAMETERS* p, HWND focus) {
-    if (!p->Windowed && p->BackBufferFormat != D3DFMT_A8R8G8B8) p->BackBufferFormat = D3DFMT_UNKNOWN;
-    p->Windowed = TRUE;
-    p->FullScreen_RefreshRateInHz = 0;
-    p->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-    if (p->hDeviceWindow || focus) g_window = p->hDeviceWindow ? p->hDeviceWindow : focus;
-}
 
 bool SaveBackBuffer(IDirect3DDevice9* dev, const std::wstring& path) {
     IDirect3DSurface9 *back = nullptr, *plain = nullptr, *sys = nullptr;
@@ -165,26 +142,6 @@ bool SaveBackBuffer(IDirect3DDevice9* dev, const std::wstring& path) {
     return ok;
 }
 
-HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* s, const RECT* d, HWND w, const RGNDATA* r) {
-    InterlockedIncrement(&g_frames);
-    std::wstring shot;
-    {
-        std::lock_guard<std::mutex> lock(g_shotLock);
-        shot.swap(g_shot);
-    }
-    if (!shot.empty())
-        util::Log(L"mod", (SaveBackBuffer(dev, shot) ? "testmodus: afdruk " : "testmodus: afdruk mislukt ") +
-                              util::Narrow(shot));
-    return oPresent(dev, s, d, w, r);
-}
-
-HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
-    ForceWindowed(p, nullptr);
-    HRESULT hr = oReset(dev, p);
-    LogParams("Reset", p, hr);
-    return hr;
-}
-
 // Ex devices have no managed pool; dynamic resources in the default pool behave the same for the game.
 void Unmanage(DWORD& usage, D3DPOOL& pool) {
     if (pool != D3DPOOL_MANAGED) return;
@@ -223,31 +180,6 @@ void HookVtable(void* object, int slot, T detour, T* original) {
     void* target = (*reinterpret_cast<void***>(object))[slot];
     if (MH_CreateHook(target, reinterpret_cast<LPVOID>(detour), reinterpret_cast<LPVOID*>(original)) == MH_OK)
         MH_EnableHook(target);
-}
-
-HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
-                                         D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
-    ForceWindowed(p, focus);
-    HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
-    LogParams("CreateDevice", p, hr);
-    if (SUCCEEDED(hr) && out && *out && !oReset) {
-        HookVtable(*out, 16, &hkReset, &oReset);
-        HookVtable(*out, 17, &hkPresent, &oPresent);
-        HookVtable(*out, 23, &hkCreateTexture, &oCreateTexture);
-        HookVtable(*out, 24, &hkCreateVolume, &oCreateVolume);
-        HookVtable(*out, 25, &hkCreateCube, &oCreateCube);
-        HookVtable(*out, 26, &hkCreateVb, &oCreateVb);
-        HookVtable(*out, 27, &hkCreateIb, &oCreateIb);
-    }
-    return hr;
-}
-
-// Plain Direct3D 9 refuses to work on an invisible desktop, the Ex variant does not.
-IDirect3D9* WINAPI hkDirect3DCreate9(UINT sdk) {
-    IDirect3D9Ex* d3d = nullptr;
-    if (FAILED(Direct3DCreate9Ex(sdk, &d3d))) return nullptr;
-    if (d3d && !oCreateDevice) HookVtable(d3d, 16, &hkCreateDevice, &oCreateDevice);
-    return d3d;
 }
 
 // ---- DirectInput mouse ----------------------------------------------------------------
@@ -369,6 +301,8 @@ void Run(const std::string& line) {
         for (const char* c = text; *c; ++c) PostMessageA(g_window, WM_CHAR, static_cast<unsigned char>(*c), 1);
     } else if (cmd == "wait" && std::sscanf(line.c_str(), "%*s %d", &x) == 1) {
         Sleep(static_cast<DWORD>(x));
+    } else if (cmd == "invite" && std::sscanf(line.c_str(), "%*s %d", &x) == 1) {
+        steam::TestInvite(x);
     } else if (cmd == "quit") {
         PostMessageA(g_window, WM_CLOSE, 0, 0);
     }
@@ -406,6 +340,42 @@ bool Hook(const wchar_t* module, const char* name, T detour, T* original) {
 
 }  // namespace
 
+namespace testmode {
+
+// Plain Direct3D 9 refuses to work on an invisible desktop, the Ex variant does not.
+IDirect3D9* CreateD3D(UINT sdk) {
+    IDirect3D9Ex* d3d = nullptr;
+    return SUCCEEDED(Direct3DCreate9Ex(sdk, &d3d)) ? d3d : nullptr;
+}
+
+void ForceWindowed(D3DPRESENT_PARAMETERS* p, HWND focus) {
+    if (!p->Windowed && p->BackBufferFormat != D3DFMT_A8R8G8B8) p->BackBufferFormat = D3DFMT_UNKNOWN;
+    p->Windowed = TRUE;
+    p->FullScreen_RefreshRateInHz = 0;
+    p->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    if (p->hDeviceWindow || focus) g_window = p->hDeviceWindow ? p->hDeviceWindow : focus;
+}
+
+void OnDevice(IDirect3DDevice9* dev) {
+    HookVtable(dev, 23, &hkCreateTexture, &oCreateTexture);
+    HookVtable(dev, 24, &hkCreateVolume, &oCreateVolume);
+    HookVtable(dev, 25, &hkCreateCube, &oCreateCube);
+    HookVtable(dev, 26, &hkCreateVb, &oCreateVb);
+    HookVtable(dev, 27, &hkCreateIb, &oCreateIb);
+}
+
+void BeforePresent(IDirect3DDevice9* dev) {
+    InterlockedIncrement(&g_frames);
+    std::wstring shot;
+    {
+        std::lock_guard<std::mutex> lock(g_shotLock);
+        shot.swap(g_shot);
+    }
+    if (!shot.empty() && !SaveBackBuffer(dev, shot)) util::Log(L"mod", "testmodus: afdruk mislukt");
+}
+
+}  // namespace testmode
+
 bool EnableTestMode(const std::wstring& home) {
     wchar_t desktop[64] = {};
     GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desktop, sizeof(desktop), nullptr);
@@ -430,7 +400,6 @@ bool EnableTestMode(const std::wstring& home) {
     ok &= Hook(L"dinput8.dll", "DirectInput8Create", &hkDirectInput8Create, &oDirectInput8Create);
     ok &= Hook(L"user32.dll", "mouse_event", &NoMouseEvent, &oMouseEvent);
     ok &= Hook(L"user32.dll", "SendInput", &NoSendInput, &oSendInput);
-    ok &= Hook(L"d3d9.dll", "Direct3DCreate9", &hkDirect3DCreate9, &oDirect3DCreate9);
     if (!ok) return false;  // never run half protected
     CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
     CreateThread(nullptr, 0, CommandLoop, nullptr, 0, nullptr);

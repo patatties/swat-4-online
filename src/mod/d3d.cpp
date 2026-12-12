@@ -1,0 +1,181 @@
+// Owns all Direct3D 9 hooks: the version label, and the test mode's window and screenshots.
+//
+// The label is drawn with IDirect3DDevice9::Clear on small rectangles. That needs no textures,
+// shaders or render states, so the game's device is never kept alive or left in another state.
+#include "d3d.h"
+
+#include <d3d9.h>
+
+#include <string>
+#include <vector>
+
+#include "../../third_party/minhook/include/MinHook.h"
+#include "../common/util.h"
+#include "engine.h"
+#include "steam.h"
+#include "testmode.h"
+#include "version.h"
+
+namespace d3d {
+namespace {
+
+using CreateFn = IDirect3D9*(WINAPI*)(UINT);
+using CreateDeviceFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
+                                                   IDirect3DDevice9**);
+using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
+CreateFn oDirect3DCreate9;
+CreateDeviceFn oCreateDevice;
+ResetFn oReset;
+PresentFn oPresent;
+bool g_testing = false;
+
+// A line of text as rectangles, relative to its top left corner.
+struct Line {
+    std::wstring text;
+    int size = 0;
+    int width = 0, height = 0;
+    std::vector<D3DRECT> runs;
+};
+
+void Rasterise(Line* line, const std::wstring& text, int size) {
+    if (line->text == text && line->size == size) return;
+    line->text = text;
+    line->size = size;
+    line->runs.clear();
+    HDC dc = CreateCompatibleDC(nullptr);
+    HFONT font = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Tahoma");
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SIZE extent{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
+    line->width = extent.cx;
+    line->height = extent.cy;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = extent.cx;
+    bi.bmiHeader.biHeight = -extent.cy;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP bmp = extent.cx > 0 ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (bmp) {
+        HGDIOBJ oldBmp = SelectObject(dc, bmp);
+        SetBkColor(dc, 0);
+        SetTextColor(dc, RGB(255, 255, 255));
+        TextOutW(dc, 0, 0, text.c_str(), static_cast<int>(text.size()));
+        GdiFlush();
+        const DWORD* px = static_cast<const DWORD*>(bits);
+        for (int y = 0; y < extent.cy; ++y)
+            for (int x = 0; x < extent.cx; ++x) {
+                if (!(px[y * extent.cx + x] & 0xFFFFFF)) continue;
+                const int start = x;
+                while (x < extent.cx && (px[y * extent.cx + x] & 0xFFFFFF)) ++x;
+                line->runs.push_back({start, y, x, y + 1});
+            }
+        SelectObject(dc, oldBmp);
+        DeleteObject(bmp);
+    }
+    SelectObject(dc, oldFont);
+    DeleteObject(font);
+    DeleteDC(dc);
+}
+
+void Draw(IDirect3DDevice9* dev, const Line& line, int x, int y, D3DCOLOR color) {
+    if (line.runs.empty()) return;
+    std::vector<D3DRECT> at = line.runs;
+    for (D3DRECT& r : at) {
+        r.x1 += x;
+        r.x2 += x;
+        r.y1 += y;
+        r.y2 += y;
+    }
+    dev->Clear(static_cast<DWORD>(at.size()), at.data(), D3DCLEAR_TARGET, color, 1.0f, 0);
+}
+
+void DrawLabels(IDirect3DDevice9* dev) {
+    const std::wstring notice = steam::Notice();
+    const bool inMenu = engine::InMenu();
+    if (!inMenu && notice.empty()) return;
+    IDirect3DSurface9 *back = nullptr, *target = nullptr;
+    D3DSURFACE_DESC d{};
+    D3DVIEWPORT9 old{};
+    DWORD scissor = FALSE;
+    if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && SUCCEEDED(back->GetDesc(&d)) &&
+        SUCCEEDED(dev->GetRenderTarget(0, &target)) && SUCCEEDED(dev->GetViewport(&old))) {
+        dev->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissor);
+        if (target != back) dev->SetRenderTarget(0, back);
+        D3DVIEWPORT9 full{0, 0, d.Width, d.Height, 0.0f, 1.0f};
+        dev->SetViewport(&full);
+        dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        const int w = static_cast<int>(d.Width), h = static_cast<int>(d.Height);
+        const int size = h > 768 ? 11 * h / 768 : 11, margin = size * 2 / 3;
+        static Line label, message;
+        if (inMenu) {
+            Rasterise(&label, std::wstring(L"swat4-online ") + util::Widen(SWAT4ONLINE_VERSION) +
+                                  (steam::Ready() ? L"  |  Steam" : L""), size);
+            Draw(dev, label, w - label.width - margin, h - label.height - margin, 0xFF8C8C8C);
+        }
+        if (!notice.empty()) {
+            Rasterise(&message, notice, size + 2);
+            Draw(dev, message, (w - message.width) / 2, margin, 0xFFFFD34D);
+        }
+        dev->SetRenderState(D3DRS_SCISSORTESTENABLE, scissor);
+        if (target != back) dev->SetRenderTarget(0, target);
+        dev->SetViewport(&old);
+    }
+    if (target) target->Release();
+    if (back) back->Release();
+}
+
+HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* s, const RECT* d, HWND w, const RGNDATA* r) {
+    engine::Pump();
+    DrawLabels(dev);
+    if (g_testing) testmode::BeforePresent(dev);
+    return oPresent(dev, s, d, w, r);
+}
+
+HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
+    if (g_testing) testmode::ForceWindowed(p, nullptr);
+    return oReset(dev, p);
+}
+
+template <typename T>
+void HookVtable(void* object, int slot, T detour, T* original) {
+    void* target = (*reinterpret_cast<void***>(object))[slot];
+    if (MH_CreateHook(target, reinterpret_cast<LPVOID>(detour), reinterpret_cast<LPVOID*>(original)) == MH_OK)
+        MH_EnableHook(target);
+}
+
+HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
+                                         D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
+    if (g_testing) testmode::ForceWindowed(p, focus);
+    const HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
+    util::Log(L"mod", "beeld: " + std::to_string(p->BackBufferWidth) + "x" + std::to_string(p->BackBufferHeight) +
+                          (p->Windowed ? " venster" : " volledig scherm") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
+    if (SUCCEEDED(hr) && out && *out && !oReset) {
+        HookVtable(*out, 16, &hkReset, &oReset);
+        HookVtable(*out, 17, &hkPresent, &oPresent);
+        if (g_testing) testmode::OnDevice(*out);
+    }
+    return hr;
+}
+
+IDirect3D9* WINAPI hkDirect3DCreate9(UINT sdk) {
+    IDirect3D9* d3d = g_testing ? testmode::CreateD3D(sdk) : oDirect3DCreate9(sdk);
+    if (d3d && !oCreateDevice) HookVtable(d3d, 16, &hkCreateDevice, &oCreateDevice);
+    return d3d;
+}
+
+}  // namespace
+
+bool Install(bool testing) {
+    g_testing = testing;
+    LoadLibraryW(L"d3d9.dll");
+    const bool ok = MH_CreateHookApi(L"d3d9.dll", "Direct3DCreate9", reinterpret_cast<LPVOID>(&hkDirect3DCreate9),
+                                     reinterpret_cast<LPVOID*>(&oDirect3DCreate9)) == MH_OK;
+    if (!ok) util::Log(L"mod", "beeld: hook op Direct3DCreate9 mislukt");
+    return ok;
+}
+
+}  // namespace d3d

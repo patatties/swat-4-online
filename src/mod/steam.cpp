@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../common/util.h"
+#include "engine.h"
 #include "net.h"
 #include "version.h"
 
@@ -306,10 +307,17 @@ void OnLobbyList(unsigned count) {
         for (uint64_t h : hosts) present |= h == g_invitedBy;
         if (!present) hosts.push_back(g_invitedBy);
     }
-    static size_t last = static_cast<size_t>(-1);
-    if (hosts.size() != last) util::Log(L"mod", "steam: " + std::to_string(hosts.size()) + " spellen gevonden");
+    static size_t last = static_cast<size_t>(-1);  // log changes only
+    if (hosts.size() != last)
+        util::Log(L"mod", "steam: " + std::to_string(hosts.size()) + " spellen gevonden, " + std::to_string(count) + " lobby's met de eigen erbij");
     last = hosts.size();
     net::SetSteamHosts(hosts);
+}
+
+void JoinHost(u64 owner, const std::string& name) {
+    util::Log(L"mod", "steam: uitnodiging aangenomen");
+    SetNotice(L"Joining " + util::Widen(name) + L"...");
+    engine::Join(net::VirtualAddress(owner) + ":10480");
 }
 
 void OnLobbyEntered(u64 lobby) {
@@ -320,10 +328,8 @@ void OnLobbyEntered(u64 lobby) {
     g_invitedTo = 0;
     if (!owner || owner == g_self) return;
     g_invitedBy = owner;
-    const std::string addr = net::VirtualAddress(owner);
     const char* name = g_api.SteamAPI_ISteamFriends_GetFriendPersonaName(g_friends, owner);
-    util::Log(L"mod", "steam: uitnodiging, host bereikbaar op " + addr);
-    SetNotice(util::Widen(name ? name : "Steam") + L": Join Game > Update, or Direct IP " + util::Widen(addr));
+    JoinHost(owner, name ? name : "Steam");
     g_refreshWanted = true;
 }
 
@@ -552,11 +558,15 @@ void SendPacket(uint64_t steamId, uint16_t srcPort, uint16_t dstPort, const uint
                                                               kSendUnreliableNoNagle | kSendAutoRestart, kChannel);
 }
 
+void TestInvite(int peer) {
+    if (g_testId) JoinHost(static_cast<u64>(peer), "test");
+}
+
 void RefreshLobbies() { g_refreshWanted = true; }
 
 std::wstring Notice() {
     std::lock_guard<std::mutex> lock(g_noticeLock);
-    if (g_notice.empty() || GetTickCount() - g_noticeAt > 30000) return {};
+    if (g_notice.empty() || GetTickCount() - g_noticeAt > 8000) return {};
     return g_notice;
 }
 

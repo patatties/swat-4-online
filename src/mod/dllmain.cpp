@@ -8,6 +8,8 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "d3d.h"
+#include "engine.h"
 #include "net.h"
 #include "registry.h"
 #include "steam.h"
@@ -38,7 +40,9 @@ bool Init(HMODULE self) {
     wchar_t test[8] = {};
     const bool testing = GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1';
     if (testing && !EnableTestMode(home)) return false;
+    engine::Install();
     if (!net::Install(testing)) return false;
+    if (!d3d::Install(testing) && testing) return false;
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;
     // Steam needs a finished process start, so it gets its own thread.
     CreateThread(nullptr, 0, StartSteam, new std::wstring(baseDir), 0, nullptr);

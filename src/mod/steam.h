@@ -21,4 +21,7 @@ void RefreshLobbies();
 // A short line for the overlay, such as an accepted invitation (empty when there is none).
 std::wstring Notice();
 
+// Tests without Steam: act as if an invitation of that test player was accepted.
+void TestInvite(int peer);
+
 }  // namespace steam
