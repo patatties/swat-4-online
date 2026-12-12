@@ -64,6 +64,11 @@ decltype(&mouse_event) oMouseEvent;
 decltype(&SendInput) oSendInput;
 void WINAPI NoMouseEvent(DWORD, DWORD, DWORD, DWORD, ULONG_PTR) {}
 UINT WINAPI NoSendInput(UINT n, LPINPUT, int) { return n; }
+// Two games on one pc test a network game; unnamed mutexes keep them from seeing each other.
+decltype(&CreateMutexA) oCreateMutexA;
+decltype(&CreateMutexW) oCreateMutexW;
+HANDLE WINAPI OwnMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR) { return oCreateMutexA(sa, owner, nullptr); }
+HANDLE WINAPI OwnMutexW(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCWSTR) { return oCreateMutexW(sa, owner, nullptr); }
 LONG WINAPI NoChangeA(DEVMODEA*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeW(DEVMODEW*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeExA(LPCSTR, DEVMODEA*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
@@ -430,6 +435,8 @@ bool EnableTestMode(const std::wstring& home) {
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsW", &NoChangeW, &oChangeW);
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExA", &NoChangeExA, &oChangeExA);
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExW", &NoChangeExW, &oChangeExW);
+    ok &= Hook(L"kernel32.dll", "CreateMutexA", &OwnMutexA, &oCreateMutexA);
+    ok &= Hook(L"kernel32.dll", "CreateMutexW", &OwnMutexW, &oCreateMutexW);
     ok &= Hook(L"ws2_32.dll", "bind", &LoopbackBind, &oBind);
     ok &= Hook(L"dinput8.dll", "DirectInput8Create", &hkDirectInput8Create, &oDirectInput8Create);
     ok &= Hook(L"user32.dll", "mouse_event", &NoMouseEvent, &oMouseEvent);
