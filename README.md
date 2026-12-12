@@ -23,3 +23,25 @@ Werkafspraken staan in [`AGENTS.md`](AGENTS.md). Issues en verzoeken lopen via
 
 SWAT 4 is een handelsmerk van de respectieve eigenaren. Dit is een onofficieel fanproject zonder banden met
 de rechthebbenden.
+
+## Bouwen
+
+Nodig: Visual Studio Build Tools 2022 met C++.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build.ps1
+```
+
+Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het databestand naast de exe. `modmap` bevat `swat4online.dll`:
+
+```powershell
+& "SWAT 4.exe" --pack "D:\mijn-swat4-map" "modmap"
+```
+
+## Hoe het werkt
+
+- `SWAT 4.bin` bevat het spel. Alleen programma's en DLL's worden uitgepakt, naar `Documenten\My Games\SWAT 4\cache`.
+- De mod leest alle andere spelbestanden rechtstreeks uit de `.bin` en zet alles wat het spel schrijft in `Documenten\My Games\SWAT 4`.
+- Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.
+- De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij.
+- Achtergrondtests: `SWAT4ONLINE_TESTMODE=1` (geen geluid, focus of muis), `SWAT4ONLINE_HOME=<map>` (apart profiel) en `SWAT4ONLINE_NOUPDATE=1`.

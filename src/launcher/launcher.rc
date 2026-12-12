@@ -1,0 +1,18 @@
+#include <windows.h>
+#include <winver.h>
+1 24 "launcher.manifest"
+VS_VERSION_INFO VERSIONINFO
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041304B0"
+    BEGIN
+      VALUE "FileDescription", "SWAT 4 (swat4-online)"
+      VALUE "ProductName", "swat4-online"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0413, 1200
+  END
+END

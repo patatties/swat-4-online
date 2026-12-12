@@ -1,0 +1,306 @@
+// "SWAT 4.exe": starts SWAT 4 or The Stetchkov Syndicate from "SWAT 4.bin" next to it.
+//
+//   SWAT 4.exe                          choose the game, then play
+//   SWAT 4.exe --swat4 [arguments]      start SWAT 4 directly
+//   SWAT 4.exe --tss [arguments]        start The Stetchkov Syndicate directly
+//   SWAT 4.exe --pack <game> [<mod>]    build "<exe name>.bin" from your own game folder
+//   SWAT 4.exe --add-mod <mod>          replace the mod files in the .bin
+//   SWAT 4.exe --brand <Swat4.exe> <target.exe>
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "../common/dat.h"
+#include "../common/util.h"
+#include "brand.h"
+#include "pack.h"
+#include "update.h"
+
+#ifndef SWAT4ONLINE_VERSION
+#define SWAT4ONLINE_VERSION "0.0.0-dev"
+#endif
+
+namespace {
+
+const wchar_t kTitle[] = L"SWAT 4";
+
+struct Game {
+    const char* exe;       // in the .bin
+    const wchar_t* dir;    // working directory below the cache
+    const wchar_t* file;
+};
+const Game kSwat4 = {"content\\system\\swat4.exe", L"Content\\System", L"Swat4.exe"};
+const Game kTss = {"contentexpansion\\system\\swat4x.exe", L"ContentExpansion\\System", L"Swat4X.exe"};
+
+bool EnvOn(const wchar_t* name) {
+    wchar_t v[8] = {};
+    return GetEnvironmentVariableW(name, v, 8) && v[0] == L'1';
+}
+
+void Fail(const std::wstring& msg) {
+    util::Log(L"launcher", "FOUT: " + util::Narrow(msg));
+    // Background tests must never put a window in front of the user.
+    if (!EnvOn(L"SWAT4ONLINE_TESTMODE")) MessageBoxW(nullptr, msg.c_str(), kTitle, MB_ICONERROR | MB_OK);
+}
+
+void AttachOutput() {
+    // Keep redirected output (scripts); otherwise write to the console that started us.
+    if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    std::freopen("CONOUT$", "w", stdout);
+    std::freopen("CONOUT$", "w", stderr);
+}
+
+// Windows itself must be able to load programs and DLLs, so those go to the cache. Everything
+// else stays inside the .bin and is served by the mod.
+bool StaysVirtual(const std::string& path) {
+    if (path.rfind("__mod__\\", 0) == 0) return false;
+    auto ends = [&](const char* suf) {
+        size_t n = std::strlen(suf);
+        return path.size() >= n && path.compare(path.size() - n, n, suf) == 0;
+    };
+    return !(ends(".exe") || ends(".dll") || ends(".asi") || ends(".m3d") || ends(".flt") || ends(".manifest"));
+}
+
+std::wstring CacheTarget(const std::wstring& cacheDir, const std::string& path) {
+    const std::string modPrefix = "__mod__\\";
+    if (path.rfind(modPrefix, 0) == 0) return cacheDir + L"\\" + util::Widen(path.substr(modPrefix.size()));
+    return cacheDir + L"\\" + util::Widen(path);
+}
+
+bool ExtractEntry(HANDLE datFile, const dat::Entry& e, const std::wstring& target) {
+    util::CreateDirs(util::Parent(target));
+    std::wstring tmp = target + L".new";
+    HANDLE out = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return false;
+    std::vector<char> buf(1024 * 1024);
+    uint64_t left = e.size, off = e.offset;
+    bool ok = true;
+    while (left > 0 && ok) {
+        DWORD chunk = static_cast<DWORD>(left < buf.size() ? left : buf.size());
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(off);
+        ov.OffsetHigh = static_cast<DWORD>(off >> 32);
+        DWORD got = 0, written = 0;
+        ok = ReadFile(datFile, buf.data(), chunk, &got, &ov) && got == chunk &&
+             WriteFile(out, buf.data(), chunk, &written, nullptr) && written == chunk;
+        left -= chunk;
+        off += chunk;
+    }
+    CloseHandle(out);
+    if (!ok) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    return MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+// Writes executables, DLLs and small files to MyGames\cache, only when they changed.
+bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::wstring& cacheDir) {
+    util::CreateDirs(cacheDir);
+    const std::wstring stampPath = cacheDir + L"\\.swat4online-cache";
+    std::string oldStamp = util::ReadTextFile(stampPath);
+    std::string newStamp;
+
+    HANDLE datFile = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (datFile == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    for (const dat::Entry& e : index.Entries()) {
+        if (StaysVirtual(e.path)) continue;
+        char line[64];
+        std::snprintf(line, sizeof(line), "|%llu|%llu\n", static_cast<unsigned long long>(e.offset),
+                      static_cast<unsigned long long>(e.size));
+        std::string key = e.path + line;
+        newStamp += key;
+        std::wstring target = CacheTarget(cacheDir, e.path);
+        if (oldStamp.find(key) != std::string::npos && util::FileExists(target)) continue;
+        if (!ExtractEntry(datFile, e, target)) {
+            util::Log(L"launcher", "kan niet uitpakken: " + e.path);
+            ok = false;
+        }
+    }
+    CloseHandle(datFile);
+    if (ok) util::WriteTextFile(stampPath, newStamp);
+    return ok;
+}
+
+std::wstring QuoteArg(const std::wstring& a) {
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+    std::wstring out = L"\"";
+    for (wchar_t c : a) {
+        if (c == L'"') out += L'\\';
+        out += c;
+    }
+    return out + L"\"";
+}
+
+std::wstring BinPath() {
+    const std::wstring exePath = util::ModulePath(nullptr);
+    return exePath.substr(0, exePath.find_last_of(L'.')) + L".bin";
+}
+
+// Checks GitHub: first the launcher itself, then the mod files in the .bin.
+// Returns false when a new launcher has been started and this one must exit.
+bool RunUpdates() {
+    if (EnvOn(L"SWAT4ONLINE_NOUPDATE")) return true;
+    const std::wstring myGames = util::MyGamesDir();
+    update::Manifest m;
+    if (!update::FetchManifest(&m)) return true;
+    const std::wstring icon = myGames + L"\\cache\\Content\\System\\Swat4.exe";
+    if (update::SelfUpdate(m, icon, SWAT4ONLINE_VERSION) == update::SelfResult::Restarting) return false;
+    if (util::FileExists(BinPath())) update::ApplyMod(m, BinPath(), myGames);
+    return true;
+}
+
+// Loads the mod into the suspended game. The game only continues when that worked, so it can
+// never write to the registry or outside My Games.
+bool LoadMod(HANDLE process, const std::wstring& dll) {
+    const SIZE_T size = (dll.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(process, nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote) return false;
+    DWORD result = 0;
+    if (WriteProcessMemory(process, remote, dll.c_str(), size, nullptr)) {
+        auto load = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+        HANDLE t = CreateRemoteThread(process, nullptr, 0, load, remote, 0, nullptr);
+        if (t) {
+            if (WaitForSingleObject(t, 30000) == WAIT_OBJECT_0) GetExitCodeThread(t, &result);
+            CloseHandle(t);
+        }
+    }
+    VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+    return result != 0;
+}
+
+int Launch(const Game& game, const std::vector<std::wstring>& passArgs) {
+    const std::wstring bin = BinPath();
+    const std::wstring myGames = util::MyGamesDir();
+    const std::wstring cache = myGames + L"\\cache";
+
+    dat::Index index;
+    std::string err;
+    if (!index.Load(bin, &err)) {
+        Fail(L"Het databestand ontbreekt of is niet leesbaar:\n" + bin +
+             L"\n\nZet het .bin-bestand met dezelfde naam naast de .exe.");
+        return 1;
+    }
+    if (!index.Find(game.exe)) {
+        Fail(L"Dit spel zit niet in het databestand: " + std::wstring(game.file));
+        return 1;
+    }
+    const std::wstring workDir = cache + L"\\" + game.dir;
+    const std::wstring gameExe = workDir + L"\\" + game.file;
+    // Fails when a running game keeps its files locked; that is fine if everything is there.
+    if (!SyncCache(bin, index, cache) && !util::FileExists(gameExe)) {
+        Fail(L"Kan de spelbestanden niet klaarzetten in:\n" + cache);
+        return 1;
+    }
+    util::WriteTextFile(cache + L"\\swat4online.cfg",
+                        "bin=" + util::Narrow(bin) + "\nhome=" + util::Narrow(myGames) + "\n");
+    SetEnvironmentVariableW(L"SteamAppId", L"480");
+    SetEnvironmentVariableW(L"SteamGameId", L"480");
+
+    std::wstring cmd = QuoteArg(gameExe);
+    for (const std::wstring& a : passArgs) cmd += L" " + QuoteArg(a);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    if (EnvOn(L"SWAT4ONLINE_TESTMODE")) {
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_SHOWNOACTIVATE;
+    }
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(gameExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
+                        workDir.c_str(), &si, &pi)) {
+        Fail(L"Het spel kan niet gestart worden (fout " + std::to_wstring(GetLastError()) + L").");
+        return 1;
+    }
+    const bool loaded = LoadMod(pi.hProcess, cache + L"\\swat4online.dll");
+    if (loaded) {
+        ResumeThread(pi.hThread);
+        util::Log(L"launcher", "spel gestart, pid " + std::to_string(pi.dwProcessId));
+    } else {
+        TerminateProcess(pi.hProcess, 1);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (!loaded) {
+        Fail(L"De mod kan niet geladen worden. Het spel is niet gestart.");
+        return 1;
+    }
+    return 0;
+}
+
+// Asks which of the two games to start. Returns nullptr when the window is closed.
+const Game* Choose() {
+    TASKDIALOG_BUTTON buttons[] = {{101, L"SWAT 4"}, {102, L"The Stetchkov Syndicate"}};
+    TASKDIALOGCONFIG c{};
+    c.cbSize = sizeof(c);
+    c.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    c.pszWindowTitle = kTitle;
+    c.pszMainInstruction = L"Wat wil je spelen?";
+    const std::wstring footer = L"swat4-online " + util::Widen(SWAT4ONLINE_VERSION);
+    c.pszFooter = footer.c_str();
+    c.cButtons = 2;
+    c.pButtons = buttons;
+    int pressed = 0;
+    if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr))) return &kSwat4;
+    if (pressed == 101) return &kSwat4;
+    return pressed == 102 ? &kTss : nullptr;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args(argv + 1, argv + argc);
+    LocalFree(argv);
+    const std::wstring first = args.empty() ? L"" : args[0];
+
+    if (first == L"--pack") {
+        AttachOutput();
+        return args.size() < 2 ? 2 : PackDat(args[1], args.size() > 2 ? args[2] : L"", BinPath());
+    }
+    if (first == L"--add-mod") {
+        if (args.size() < 2) return 2;
+        std::vector<std::pair<std::string, std::wstring>> files;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((args[1] + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return 2;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                files.emplace_back("__mod__\\" + util::Narrow(fd.cFileName), args[1] + L"\\" + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        return AppendToDat(BinPath(), files);
+    }
+    if (first == L"--brand") {
+        if (args.size() < 3) return 2;
+        if (!CopyFileW(util::ModulePath(nullptr).c_str(), args[2].c_str(), FALSE)) return 6;
+        return BrandWithIcon(args[1], args[2]);
+    }
+    if (first == L"--version") {
+        AttachOutput();
+        std::printf("%s\n", SWAT4ONLINE_VERSION);
+        return 0;
+    }
+
+    util::Log(L"launcher", std::string("start, versie ") + SWAT4ONLINE_VERSION);
+    update::CleanupOldLauncher();
+    if (!RunUpdates()) return 0;
+
+    const Game* game = nullptr;
+    if (first == L"--swat4") game = &kSwat4;
+    if (first == L"--tss") game = &kTss;
+    if (game)
+        args.erase(args.begin());
+    else
+        game = Choose();
+    return game ? Launch(*game, args) : 0;
+}

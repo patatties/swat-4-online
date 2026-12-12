@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.16)
+project(swat4-online CXX C RC)
+
+# SWAT 4 is a 32-bit game, so everything here is built for 32-bit Windows.
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+  message(FATAL_ERROR "Bouw 32-bit: cmake -A Win32")
+endif()
+
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" SWAT4ONLINE_VERSION LIMIT_COUNT 1)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_definitions(SWAT4ONLINE_VERSION="${SWAT4ONLINE_VERSION}" UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+                        _WIN32_WINNT=0x0601 _CRT_SECURE_NO_WARNINGS)
+add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+
+add_library(common STATIC src/common/dat.cpp src/common/util.cpp)
+target_link_libraries(common PUBLIC shell32 ole32 uuid)
+
+add_library(minhook STATIC
+  third_party/minhook/src/buffer.c
+  third_party/minhook/src/hook.c
+  third_party/minhook/src/trampoline.c
+  third_party/minhook/src/hde/hde32.c)
+
+# The launcher: "SWAT 4.exe", with the game in "SWAT 4.bin" next to it.
+add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp
+               src/launcher/brand.cpp src/launcher/launcher.rc)
+set_target_properties(launcher PROPERTIES OUTPUT_NAME "SWAT 4")
+target_link_options(launcher PRIVATE /MANIFEST:NO)
+target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 comctl32)
+
+# The mod: loaded into the game by the launcher before the game's own code runs.
+add_library(mod SHARED src/mod/dllmain.cpp src/mod/vfs.cpp src/mod/registry.cpp src/mod/testmode.cpp)
+set_target_properties(mod PROPERTIES OUTPUT_NAME "swat4online" PREFIX "")
+target_link_libraries(mod PRIVATE common minhook shell32 shlwapi advapi32 user32 ole32 uuid)
+
+add_executable(probe EXCLUDE_FROM_ALL tests/probe.cpp)
+target_link_libraries(probe PRIVATE advapi32)
