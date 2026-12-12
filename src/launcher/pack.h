@@ -9,3 +9,10 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
 
 // Appends (relative path, source file) pairs to an existing .dat with a new index.
 int AppendToDat(const std::wstring& datPath, const std::vector<std::pair<std::string, std::wstring>>& files);
+
+// Writes one exe: launcherExe, padded to dat::kHeadSize, followed by everything in datPath.
+// Data that updates have replaced is left out. Returns 0 on success.
+int BuildSingle(const std::wstring& launcherExe, const std::wstring& datPath, const std::wstring& outPath);
+
+// Replaces the launcher at the start of a single exe. The exe must not be running.
+int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe);

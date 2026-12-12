@@ -46,6 +46,34 @@ void Put(std::vector<uint8_t>& out, T v) {
     out.insert(out.end(), b, b + sizeof(T));
 }
 
+// Position just after the last complete trailer, or 0. Normally that is the end of the file;
+// after an interrupted update there are unfinished bytes behind it.
+uint64_t FindEnd(HANDLE h, uint64_t fileSize) {
+    auto valid = [&](uint64_t end) {
+        uint8_t t[kTrailerSize];
+        if (end < kTrailerSize || !ReadAt(h, end - kTrailerSize, t, kTrailerSize)) return false;
+        uint64_t indexOffset, indexSize;
+        std::memcpy(&indexOffset, t + 8, 8);
+        std::memcpy(&indexSize, t + 16, 8);
+        return std::memcmp(t, kTrailerHead, 8) == 0 && std::memcmp(t + 24, kTrailerTail, 8) == 0 &&
+               indexOffset < end && indexSize < end && indexOffset + indexSize + kTrailerSize == end;
+    };
+    if (valid(fileSize)) return fileSize;
+    constexpr uint64_t kChunk = 1024 * 1024, kMaxScan = 64 * kChunk;
+    // A file without any container (the bare launcher) is small, so this stays quick.
+    std::vector<uint8_t> buf(static_cast<size_t>(kChunk + 7));
+    const uint64_t stop = fileSize > kMaxScan ? fileSize - kMaxScan : 0;
+    for (uint64_t hi = fileSize; hi > stop;) {
+        const uint64_t lo = hi - stop > kChunk ? hi - kChunk : stop;
+        const uint64_t len = std::min<uint64_t>(hi + 7, fileSize) - lo;
+        if (!ReadAt(h, lo, buf.data(), static_cast<DWORD>(len))) return 0;
+        for (int64_t i = static_cast<int64_t>(len) - 8; i >= 0; --i)
+            if (buf[i] == 'S' && std::memcmp(&buf[i], kTrailerTail, 8) == 0 && valid(lo + i + 8)) return lo + i + 8;
+        hi = lo;
+    }
+    return 0;
+}
+
 }  // namespace
 
 bool Index::Load(const std::wstring& datPath, std::string* error) {
@@ -63,14 +91,15 @@ bool Index::Load(const std::wstring& datPath, std::string* error) {
     GetFileSizeEx(h, &fsize);
     bool ok = false;
     do {
-        if (static_cast<uint64_t>(fsize.QuadPart) < kTrailerSize) break;
+        const uint64_t fileEnd = FindEnd(h, static_cast<uint64_t>(fsize.QuadPart));
+        if (fileEnd == 0) break;
         uint8_t trailer[kTrailerSize];
-        if (!ReadAt(h, fsize.QuadPart - kTrailerSize, trailer, kTrailerSize)) break;
+        if (!ReadAt(h, fileEnd - kTrailerSize, trailer, kTrailerSize)) break;
         if (std::memcmp(trailer, kTrailerHead, 8) != 0 || std::memcmp(trailer + 24, kTrailerTail, 8) != 0) break;
         uint64_t indexOffset, indexSize;
         std::memcpy(&indexOffset, trailer + 8, 8);
         std::memcpy(&indexSize, trailer + 16, 8);
-        if (indexOffset + indexSize + kTrailerSize != static_cast<uint64_t>(fsize.QuadPart)) break;
+        if (indexOffset + indexSize + kTrailerSize != fileEnd) break;
         if (indexSize > 256ull * 1024 * 1024) break;
         std::vector<uint8_t> buf(static_cast<size_t>(indexSize));
         if (!ReadAt(h, indexOffset, buf.data(), static_cast<DWORD>(indexSize))) break;

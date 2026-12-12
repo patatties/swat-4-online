@@ -38,12 +38,14 @@ Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het da
 & "SWAT 4.exe" --pack "D:\mijn-swat4-map" "modmap"
 ```
 
+Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" --single "D:\spellen\SWAT 4.exe"`.
+
 ## Hoe het werkt
 
 - `SWAT 4.bin` bevat het spel. Alleen programma's en DLL's worden uitgepakt, naar `Documenten\My Games\SWAT 4\cache`.
 - De mod leest alle andere spelbestanden rechtstreeks uit de `.bin` en zet alles wat het spel schrijft in `Documenten\My Games\SWAT 4`.
 - Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.
-- De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij.
+- De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij. Een exe zonder `.bin` laat dat over aan een kleine kopie van de launcher in `Documenten\My Games\SWAT 4\update`, want een draaiende exe kan zichzelf niet wijzigen.
 
 - Steam loopt via Spacewar (AppID 480). Elke Steam-speler krijgt een virtueel adres (127.77.x.y), zodat Steam-spellen gewoon in de LAN-lijst van Join Game staan.
 - Wie een LAN-spel host terwijl Steam draait, maakt ook een openbare Steam-lobby. Zet een wachtwoord op het spel om het besloten te houden.
@@ -75,12 +77,12 @@ Getest op de achtergrond:
 
 - Hoofdmenu van beide spellen, en de trainingsmissie van SWAT 4.
 - Hosten en meedoen in beide spellen, met twee spelers op een pc, zonder CD-key.
-- Een echte Steam-lobby aanmaken, en de auto-update van launcher en mod vanuit een lokale map.
+- Een echte Steam-lobby aanmaken, en de auto-update van launcher en mod vanuit een lokale map en vanaf GitHub.
+- Alles in een exe zonder `.bin`: starten, bijwerken, en starten na een afgebroken update.
 
 Nog te testen:
 
 - Volledig scherm op een echt beeldscherm.
 - Samen spelen via Steam met twee accounts, en een echte Steam-uitnodiging.
-- Updaten vanaf GitHub.
 
 "Internet" kiezen bij het hosten werkt niet: dat vraagt een CD-key en de gestopte GameSpy-servers. Kies LAN.

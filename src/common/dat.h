@@ -9,8 +9,11 @@
 //          backslash separators, relative to the game root), u64 offset, u64 size.
 // Trailer: char[8] "SW4OIDX1", u64 indexOffset, u64 indexSize, char[8] "SW4OEND1".
 //
+// The container can also sit inside the launcher itself (one exe, no .bin): the launcher takes
+// the first kHeadSize bytes, padded with zeros, and the data blocks follow.
+//
 // Updates append new data blocks plus a complete new index and trailer at the end
-// of the file. Readers always read the last trailer, so an interrupted update leaves
+// of the file. Readers use the last complete trailer, so an interrupted update leaves
 // the previous index valid.
 #pragma once
 
@@ -22,6 +25,7 @@
 namespace dat {
 
 constexpr uint64_t kAlign = 4096;
+constexpr uint64_t kHeadSize = 4 * 1024 * 1024;
 constexpr char kTrailerHead[8] = {'S', 'W', '4', 'O', 'I', 'D', 'X', '1'};
 constexpr char kTrailerTail[8] = {'S', 'W', '4', 'O', 'E', 'N', 'D', '1'};
 constexpr uint32_t kTrailerSize = 32;

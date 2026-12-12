@@ -1,10 +1,12 @@
-// "SWAT 4.exe": starts SWAT 4 or The Stetchkov Syndicate from "SWAT 4.bin" next to it.
+// "SWAT 4.exe": starts SWAT 4 or The Stetchkov Syndicate from its own exe, or from
+// "SWAT 4.bin" next to it.
 //
 //   SWAT 4.exe                          choose the game, then play
 //   SWAT 4.exe --swat4 [arguments]      start SWAT 4 directly
 //   SWAT 4.exe --tss [arguments]        start The Stetchkov Syndicate directly
 //   SWAT 4.exe --pack <game> [<mod>]    build "<exe name>.bin" from your own game folder
 //   SWAT 4.exe --add-mod <mod>          replace the mod files in the .bin
+//   SWAT 4.exe --single <target.exe>   put launcher and .bin together in one exe
 //   SWAT 4.exe --brand <Swat4.exe> <target.exe>
 #include <windows.h>
 #include <commctrl.h>
@@ -141,9 +143,33 @@ std::wstring QuoteArg(const std::wstring& a) {
     return out + L"\"";
 }
 
-std::wstring BinPath() {
+std::wstring SiblingBin() {
     const std::wstring exePath = util::ModulePath(nullptr);
     return exePath.substr(0, exePath.find_last_of(L'.')) + L".bin";
+}
+
+// One exe without .bin: the game sits behind the launcher in this exe.
+bool IsSingle() {
+    static const bool single = [] {
+        dat::Index index;
+        return index.Load(util::ModulePath(nullptr), nullptr);
+    }();
+    return single;
+}
+
+std::wstring BinPath() { return IsSingle() ? util::ModulePath(nullptr) : SiblingBin(); }
+
+// Takes one file out of the .bin.
+bool ExtractOne(const std::wstring& bin, const char* path, const std::wstring& target) {
+    dat::Index index;
+    if (!index.Load(bin, nullptr)) return false;
+    const dat::Entry* e = index.Find(path);
+    HANDLE h = e ? CreateFileW(bin.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)
+                 : INVALID_HANDLE_VALUE;
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool ok = ExtractEntry(h, *e, target);
+    CloseHandle(h);
+    return ok;
 }
 
 // Checks GitHub: first the launcher itself, then the mod files in the .bin.
@@ -153,6 +179,13 @@ bool RunUpdates() {
     const std::wstring myGames = util::MyGamesDir();
     update::Manifest m;
     if (!update::FetchManifest(&m)) return true;
+    if (update::OlderThan(m.version, SWAT4ONLINE_VERSION)) return true;
+    if (IsSingle()) {
+        const std::wstring stage = myGames + L"\\update", icon = stage + L"\\icon.exe";
+        util::CreateDirs(stage);
+        if (update::OlderThan(SWAT4ONLINE_VERSION, m.launcher.version)) ExtractOne(BinPath(), kSwat4.exe, icon);
+        return update::StageSingle(m, stage, icon, SWAT4ONLINE_VERSION) != update::SelfResult::Restarting;
+    }
     const std::wstring icon = myGames + L"\\cache\\Content\\System\\Swat4.exe";
     if (update::SelfUpdate(m, icon, SWAT4ONLINE_VERSION) == update::SelfResult::Restarting) return false;
     if (util::FileExists(BinPath())) update::ApplyMod(m, BinPath(), myGames);
@@ -271,7 +304,40 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     if (first == L"--pack") {
         AttachOutput();
-        return args.size() < 2 ? 2 : PackDat(args[1], args.size() > 2 ? args[2] : L"", BinPath());
+        return args.size() < 2 ? 2 : PackDat(args[1], args.size() > 2 ? args[2] : L"", SiblingBin());
+    }
+    if (first == L"--single") {
+        AttachOutput();
+        if (args.size() < 2 || IsSingle()) return 2;
+        const std::wstring stub = args[1] + L".launcher", icon = args[1] + L".icon";
+        int rc = CopyFileW(util::ModulePath(nullptr).c_str(), stub.c_str(), FALSE) ? 0 : 6;
+        if (rc == 0 && ExtractOne(BinPath(), kSwat4.exe, icon)) BrandWithIcon(icon, stub);
+        if (rc == 0) rc = BuildSingle(stub, BinPath(), args[1]);
+        DeleteFileW(stub.c_str());
+        DeleteFileW(icon.c_str());
+        std::printf(rc ? "Mislukt, code %d\n" : "Klaar\n", rc);
+        return rc;
+    }
+    if (first == L"--apply-update") {
+        if (args.size() < 3) return 2;
+        const std::wstring target = args[1];
+        const int rc = update::ApplySingle(target, std::wcstoul(args[2].c_str(), nullptr, 10),
+                                           util::ModuleDir(nullptr));
+        // Start the exe again with the arguments it had (args[3] is its own name).
+        SetEnvironmentVariableW(L"SWAT4ONLINE_SELFUPDATED", L"1");
+        std::wstring cmd = QuoteArg(target);
+        for (size_t i = 4; i < args.size(); ++i) cmd += L" " + QuoteArg(args[i]);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(target.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                            util::Parent(target).c_str(), &si, &pi)) {
+            Fail(L"Het spel kan na de update niet gestart worden:\n" + target);
+            return 1;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return rc;
     }
     if (first == L"--add-mod") {
         if (args.size() < 2) return 2;

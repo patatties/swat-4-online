@@ -200,3 +200,80 @@ int AppendToDat(const std::wstring& datPath, const std::vector<std::pair<std::st
     CloseHandle(out);
     return ok && written == idx.size() ? 0 : 5;
 }
+
+namespace {
+
+// The launcher padded with zeros to the fixed head size. Empty when it does not fit.
+std::string PaddedHead(const std::wstring& launcherExe) {
+    std::string head = util::ReadTextFile(launcherExe);
+    if (head.size() < 2 || head.compare(0, 2, "MZ") != 0 || head.size() > dat::kHeadSize) return {};
+    head.resize(static_cast<size_t>(dat::kHeadSize), '\0');
+    return head;
+}
+
+}  // namespace
+
+int BuildSingle(const std::wstring& launcherExe, const std::wstring& datPath, const std::wstring& outPath) {
+    const std::string head = PaddedHead(launcherExe);
+    if (head.empty()) return 2;
+    dat::Index index;
+    if (!index.Load(datPath, nullptr)) return 1;
+    uint64_t total = dat::kHeadSize;
+    for (const dat::Entry& e : index.Entries()) total += e.size + dat::kAlign;
+    // Windows does not start programs of 4 GB or more.
+    if (total >= 0xF0000000ull) return 6;
+
+    const std::wstring tmp = outPath + L".building";
+    HANDLE in = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE out = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD n = 0;
+    bool ok = in != INVALID_HANDLE_VALUE && out != INVALID_HANDLE_VALUE &&
+              WriteFile(out, head.data(), static_cast<DWORD>(head.size()), &n, nullptr) && n == head.size();
+    uint64_t pos = dat::kHeadSize;
+    std::vector<char> buf(4 * 1024 * 1024);
+    std::vector<dat::Entry> entries;
+    for (const dat::Entry& e : index.Entries()) {
+        if (!ok) break;
+        Pad(out, pos);
+        LARGE_INTEGER at{};
+        at.QuadPart = static_cast<LONGLONG>(e.offset);
+        ok = SetFilePointerEx(in, at, nullptr, FILE_BEGIN) != 0;
+        for (uint64_t left = e.size; ok && left > 0;) {
+            const DWORD len = static_cast<DWORD>(std::min<uint64_t>(left, buf.size()));
+            DWORD got = 0;
+            ok = ReadFile(in, buf.data(), len, &got, nullptr) && got == len &&
+                 WriteFile(out, buf.data(), len, &n, nullptr) && n == len;
+            left -= len;
+        }
+        entries.push_back({e.path, pos, e.size});
+        pos += e.size;
+    }
+    if (ok) {
+        Pad(out, pos);
+        const std::vector<uint8_t> idx = dat::Index::Serialise(entries, pos);
+        ok = WriteFile(out, idx.data(), static_cast<DWORD>(idx.size()), &n, nullptr) && n == idx.size();
+    }
+    if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+    if (!ok || !MoveFileExW(tmp.c_str(), outPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp.c_str());
+        return 5;
+    }
+    return 0;
+}
+
+int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe) {
+    const std::string head = PaddedHead(launcherExe);
+    if (head.empty()) return 2;
+    dat::Index index;
+    if (!index.Load(singleExe, nullptr)) return 1;
+    for (const dat::Entry& e : index.Entries())
+        if (e.offset < dat::kHeadSize) return 3;  // not a single exe: never overwrite game data
+    HANDLE out = CreateFileW(singleExe.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return 4;
+    DWORD n = 0;
+    const bool ok = WriteFile(out, head.data(), static_cast<DWORD>(head.size()), &n, nullptr) && n == head.size();
+    FlushFileBuffers(out);
+    CloseHandle(out);
+    return ok ? 0 : 5;
+}
