@@ -1,17 +1,28 @@
 // swat4online.dll: loaded by the launcher into the suspended game, so the hooks are in place
 // before any game code runs.
+#include <winsock2.h>
 #include <windows.h>
 
+#include <memory>
 #include <string>
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "net.h"
 #include "registry.h"
+#include "steam.h"
 #include "testmode.h"
 #include "version.h"
 #include "vfs.h"
 
 namespace {
+
+DWORD WINAPI StartSteam(LPVOID p) {
+    std::unique_ptr<std::wstring> dir(static_cast<std::wstring*>(p));
+    const std::wstring exe = util::ModulePath(nullptr);
+    steam::Start(*dir, _wcsicmp(exe.substr(exe.find_last_of(L'\\') + 1).c_str(), L"Swat4X.exe") == 0 ? "tss" : "swat4");
+    return 0;
+}
 
 bool Init(HMODULE self) {
     const std::wstring baseDir = util::ModuleDir(self);
@@ -25,8 +36,13 @@ bool Init(HMODULE self) {
     if (!registry::Install(home)) return false;
     SetProcessDPIAware();
     wchar_t test[8] = {};
-    if (GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1' && !EnableTestMode(home)) return false;
-    return MH_EnableHook(MH_ALL_HOOKS) == MH_OK;
+    const bool testing = GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1';
+    if (testing && !EnableTestMode(home)) return false;
+    if (!net::Install(testing)) return false;
+    if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;
+    // Steam needs a finished process start, so it gets its own thread.
+    CreateThread(nullptr, 0, StartSteam, new std::wstring(baseDir), 0, nullptr);
+    return true;
 }
 
 }  // namespace

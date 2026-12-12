@@ -5,7 +5,7 @@
 //   * the game refuses to run when it is on the user's own desktop after all;
 //   * Direct3D 9 always gets a window, and display mode changes do nothing;
 //   * the cursor is never moved or clipped, and the audio session is muted;
-//   * listening sockets bind to 127.0.0.1, so the Windows firewall never asks anything.
+//   * listening sockets bind to 127.0.0.1 (net.cpp), so the Windows firewall never asks anything.
 // Scripts drive the game through <home>\test\cmd.txt (see tools\test.ps1).
 #include "testmode.h"
 
@@ -41,7 +41,6 @@ decltype(&ChangeDisplaySettingsA) oChangeA;
 decltype(&ChangeDisplaySettingsW) oChangeW;
 decltype(&ChangeDisplaySettingsExA) oChangeExA;
 decltype(&ChangeDisplaySettingsExW) oChangeExW;
-decltype(&bind) oBind;
 
 POINT g_cursor{400, 300};  // the test's own cursor, in screen coordinates
 
@@ -73,15 +72,6 @@ LONG WINAPI NoChangeA(DEVMODEA*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeW(DEVMODEW*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeExA(LPCSTR, DEVMODEA*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
 LONG WINAPI NoChangeExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
-
-int WSAAPI LoopbackBind(SOCKET s, const sockaddr* addr, int len) {
-    if (addr && addr->sa_family == AF_INET && len >= static_cast<int>(sizeof(sockaddr_in))) {
-        sockaddr_in a = *reinterpret_cast<const sockaddr_in*>(addr);
-        a.sin_addr.s_addr = 0x0100007F;  // 127.0.0.1
-        return oBind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
-    }
-    return oBind(s, addr, len);
-}
 
 DWORD WINAPI MuteLoop(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -437,7 +427,6 @@ bool EnableTestMode(const std::wstring& home) {
     ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExW", &NoChangeExW, &oChangeExW);
     ok &= Hook(L"kernel32.dll", "CreateMutexA", &OwnMutexA, &oCreateMutexA);
     ok &= Hook(L"kernel32.dll", "CreateMutexW", &OwnMutexW, &oCreateMutexW);
-    ok &= Hook(L"ws2_32.dll", "bind", &LoopbackBind, &oBind);
     ok &= Hook(L"dinput8.dll", "DirectInput8Create", &hkDirectInput8Create, &oDirectInput8Create);
     ok &= Hook(L"user32.dll", "mouse_event", &NoMouseEvent, &oMouseEvent);
     ok &= Hook(L"user32.dll", "SendInput", &NoSendInput, &oSendInput);
