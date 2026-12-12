@@ -46,7 +46,7 @@ bool Init(HMODULE self) {
     display::Install();
     borderless::Install();
     if (!net::Install(testing)) return false;
-    if (!d3d::Install(testing) && testing) return false;
+    if (!d3d::Install(testing, bin) && testing) return false;
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;
     display::PrepareSettings(baseDir, home);
     // Steam needs a finished process start, so it gets its own thread.

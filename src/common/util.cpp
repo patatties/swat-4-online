@@ -83,6 +83,9 @@ void Log(const wchar_t* name, const std::string& line) {
         CreateDirs(dir);
     }
     std::wstring path = dir + L"\\" + name + L".log";
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow > 4 * 1024 * 1024)
+        MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
     HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -95,6 +98,19 @@ void Log(const wchar_t* name, const std::string& line) {
     DWORD written;
     WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
     CloseHandle(h);
+}
+
+bool DebugOn() {
+    static const bool on = [] {
+        wchar_t v[8] = {};
+        return (GetEnvironmentVariableW(L"SWAT4ONLINE_DEBUG", v, 8) && v[0] == L'1') ||
+               IniGet(ReadTextFile(MyGamesDir() + L"\\swat4online.ini"), "debug") == "1";
+    }();
+    return on;
+}
+
+void Debug(const std::string& line) {
+    if (DebugOn()) Log(L"mod", "debug: " + line);
 }
 
 std::string ReadTextFile(const std::wstring& path) {

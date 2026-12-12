@@ -61,6 +61,14 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 - De framerate volgt de verversingssnelheid van je scherm, ook online. Zet `fps_limit` in `Documenten\My Games\SWAT 4\swat4online.ini` op een getal voor een andere limiet, of op `-1` voor het oude gedrag.
 - Het spel mag 4 GB geheugen gebruiken in plaats van 2 GB.
 
+### Logs en feedback
+
+- F8 in het hoofdmenu, of `"SWAT 4.exe" --feedback`, opent een formulier. Het zet een ingevuld issue op GitHub klaar in de browser; de speler verstuurt het zelf. Er zit dus geen GitHub-sleutel in de exe.
+- Gebruikersnaam, pc-naam, IP-adressen en Steam-nummers worden uit de logs gehaald. Een adres kan niet alles bevatten, dus het volledige log komt ook op het klembord.
+- Na een crash bewaart de launcher de melding in `logs\crash.log` en biedt hij het formulier één keer aan.
+- Uitgebreid loggen: zet `debug=1` in `swat4online.ini`, of start met `--debug`. Alles staat in `Documenten\My Games\SWAT 4\logs`.
+- Een vastgelopen spel houdt de exe bezet. De update vraagt dan om SWAT 4 te sluiten.
+
 ## Testen op de achtergrond
 
 Het spel draait op een onzichtbaar bureaublad, zonder geluid, focus of muis. Er is geen risico voor wie op dezelfde pc werkt.

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <d3dcompiler.h>
+#include <ddraw.h>
 
 #include <cstring>
 #include <string>
@@ -26,6 +27,10 @@ LRESULT CALLBACK WindowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto game = [&] {
         return IsWindowUnicode(w) ? CallWindowProcW(g_gameProc, w, msg, wp, lp) : CallWindowProcA(g_gameProc, w, msg, wp, lp);
     };
+    if (msg == WM_DISPLAYCHANGE)
+        util::Log(L"mod", "beeld: Windows meldt resolutie " + std::to_string(LOWORD(lp)) + "x" + std::to_string(HIWORD(lp)));
+    if (msg == WM_ACTIVATEAPP || msg == WM_SIZE || msg == WM_KILLFOCUS || msg == WM_SETFOCUS || msg == WM_CLOSE)
+        util::Debug("venster: bericht " + std::to_string(msg) + ", " + std::to_string(wp) + ", " + std::to_string(lp));
     if (!g_on) return game();
     switch (msg) {
         case WM_WINDOWPOSCHANGING: {
@@ -78,6 +83,85 @@ EndFn oEndFullscreen;
 void __fastcall hkEndFullscreen(void* self, void* edx) {
     if (g_on && g_focusChange) return;
     oEndFullscreen(self, edx);
+}
+
+// ---- the resolution of Windows -----------------------------------------------------------
+// Nothing in this process may change it. Besides Direct3D there are two other ways: the video
+// player (binkw32.dll) and DirectDraw. Both are told that it worked.
+void LogOnce(const char* what) {
+    static volatile LONG lines = 0;
+    if (InterlockedIncrement(&lines) <= 12) util::Log(L"mod", std::string("beeld: resolutiewijziging tegengehouden: ") + what);
+}
+
+decltype(&ChangeDisplaySettingsA) oChangeA;
+decltype(&ChangeDisplaySettingsW) oChangeW;
+decltype(&ChangeDisplaySettingsExA) oChangeExA;
+decltype(&ChangeDisplaySettingsExW) oChangeExW;
+LONG WINAPI NoChangeA(DEVMODEA*, DWORD) { return LogOnce("ChangeDisplaySettingsA"), DISP_CHANGE_SUCCESSFUL; }
+LONG WINAPI NoChangeW(DEVMODEW*, DWORD) { return LogOnce("ChangeDisplaySettingsW"), DISP_CHANGE_SUCCESSFUL; }
+LONG WINAPI NoChangeExA(LPCSTR, DEVMODEA*, HWND, DWORD, LPVOID) { return LogOnce("ChangeDisplaySettingsExA"), DISP_CHANGE_SUCCESSFUL; }
+LONG WINAPI NoChangeExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return LogOnce("ChangeDisplaySettingsExW"), DISP_CHANGE_SUCCESSFUL; }
+
+using LevelFn = HRESULT(STDMETHODCALLTYPE*)(void*, HWND, DWORD);
+using Mode1Fn = HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, DWORD, DWORD);
+using Mode7Fn = HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, DWORD, DWORD, DWORD, DWORD);
+using QueryFn = HRESULT(STDMETHODCALLTYPE*)(void*, REFIID, void**);
+// One set for IDirectDraw and one for IDirectDraw2, 4 and 7.
+LevelFn oLevel1, oLevel2, oLevel4, oLevel7;
+Mode1Fn oMode1;
+Mode7Fn oMode2, oMode4, oMode7;
+QueryFn oQuery;
+
+template <LevelFn* original>
+HRESULT STDMETHODCALLTYPE hkLevel(void* dd, HWND w, DWORD flags) {
+    if (!(flags & DDSCL_EXCLUSIVE)) return (*original)(dd, w, flags);
+    LogOnce("DirectDraw SetCooperativeLevel");
+    return (*original)(dd, w, DDSCL_NORMAL);
+}
+HRESULT STDMETHODCALLTYPE hkMode1(void*, DWORD, DWORD, DWORD) { return LogOnce("DirectDraw SetDisplayMode"), DD_OK; }
+HRESULT STDMETHODCALLTYPE hkMode7(void*, DWORD, DWORD, DWORD, DWORD, DWORD) { return LogOnce("DirectDraw SetDisplayMode"), DD_OK; }
+
+template <typename T>
+void HookVtable(void* object, int slot, T detour, T* original) {
+    void* target = (*reinterpret_cast<void***>(object))[slot];
+    if (MH_CreateHook(target, reinterpret_cast<LPVOID>(detour), reinterpret_cast<LPVOID*>(original)) == MH_OK)
+        MH_EnableHook(target);
+}
+
+void HookDirectDraw(REFIID id, void* dd) {
+    if (id == IID_IDirectDraw2 && !oMode2) HookVtable(dd, 20, &hkLevel<&oLevel2>, &oLevel2), HookVtable(dd, 21, &hkMode7, &oMode2);
+    if (id == IID_IDirectDraw4 && !oMode4) HookVtable(dd, 20, &hkLevel<&oLevel4>, &oLevel4), HookVtable(dd, 21, &hkMode7, &oMode4);
+    if (id == IID_IDirectDraw7 && !oMode7) HookVtable(dd, 20, &hkLevel<&oLevel7>, &oLevel7), HookVtable(dd, 21, &hkMode7, &oMode7);
+}
+HRESULT STDMETHODCALLTYPE hkQuery(void* dd, REFIID id, void** out) {
+    const HRESULT hr = oQuery(dd, id, out);
+    if (SUCCEEDED(hr) && out && *out) HookDirectDraw(id, *out);
+    return hr;
+}
+
+decltype(&DirectDrawCreate) oDirectDrawCreate;
+HRESULT WINAPI hkDirectDrawCreate(GUID* guid, LPDIRECTDRAW* out, IUnknown* outer) {
+    const HRESULT hr = oDirectDrawCreate(guid, out, outer);
+    if (SUCCEEDED(hr) && out && *out && !oMode1) {
+        HookVtable(*out, 0, &hkQuery, &oQuery);
+        HookVtable(*out, 20, &hkLevel<&oLevel1>, &oLevel1);
+        HookVtable(*out, 21, &hkMode1, &oMode1);
+    }
+    return hr;
+}
+decltype(&DirectDrawCreateEx) oDirectDrawCreateEx;
+HRESULT WINAPI hkDirectDrawCreateEx(GUID* guid, LPVOID* out, REFIID id, IUnknown* outer) {
+    const HRESULT hr = oDirectDrawCreateEx(guid, out, id, outer);
+    if (SUCCEEDED(hr) && out && *out) HookDirectDraw(id, *out);
+    return hr;
+}
+
+template <typename T>
+bool HookApi(const wchar_t* module, const char* name, T detour, T* original) {
+    LoadLibraryW(module);
+    const bool ok = MH_CreateHookApi(module, name, reinterpret_cast<LPVOID>(detour), reinterpret_cast<LPVOID*>(original)) == MH_OK;
+    if (!ok) util::Log(L"mod", std::string("beeld: hook mislukt: ") + name);
+    return ok;
 }
 
 // ---- brightness --------------------------------------------------------------------------
@@ -180,25 +264,24 @@ void FillTable() {
     g_rampNew = false;
 }
 
-template <typename T>
-void HookVtable(void* object, int slot, T detour, T* original) {
-    void* target = (*reinterpret_cast<void***>(object))[slot];
-    if (MH_CreateHook(target, reinterpret_cast<LPVOID>(detour), reinterpret_cast<LPVOID*>(original)) == MH_OK)
-        MH_EnableHook(target);
-}
-
 }  // namespace
 
 bool Install() {
-    const bool gamma = MH_CreateHookApi(L"gdi32.dll", "SetDeviceGammaRamp", reinterpret_cast<LPVOID>(&hkSetDeviceGammaRamp),
-                                        reinterpret_cast<LPVOID*>(&oSetDeviceGammaRamp)) == MH_OK;
+    bool ok = HookApi(L"gdi32.dll", "SetDeviceGammaRamp", &hkSetDeviceGammaRamp, &oSetDeviceGammaRamp);
+    ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsA", &NoChangeA, &oChangeA);
+    ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsW", &NoChangeW, &oChangeW);
+    ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsExA", &NoChangeExA, &oChangeExA);
+    ok &= HookApi(L"user32.dll", "ChangeDisplaySettingsExW", &NoChangeExW, &oChangeExW);
+    ok &= HookApi(L"ddraw.dll", "DirectDrawCreate", &hkDirectDrawCreate, &oDirectDrawCreate);
+    ok &= HookApi(L"ddraw.dll", "DirectDrawCreateEx", &hkDirectDrawCreateEx, &oDirectDrawCreateEx);
+
     HMODULE drv = GetModuleHandleW(L"WinDrv.dll");
     if (!drv) drv = LoadLibraryW(L"WinDrv.dll");
     FARPROC end = drv ? GetProcAddress(drv, "?EndFullscreen@UWindowsViewport@@QAEXXZ") : nullptr;
-    const bool ok = end && MH_CreateHook(reinterpret_cast<LPVOID>(end), reinterpret_cast<LPVOID>(&hkEndFullscreen),
+    const bool focus = end && MH_CreateHook(reinterpret_cast<LPVOID>(end), reinterpret_cast<LPVOID>(&hkEndFullscreen),
                                          reinterpret_cast<LPVOID*>(&oEndFullscreen)) == MH_OK;
-    if (!ok || !gamma) util::Log(L"mod", "beeld: hooks voor het randloze venster mislukt");
-    return ok && gamma;
+    if (!focus) util::Log(L"mod", "beeld: hook op EndFullscreen mislukt");
+    return ok && focus;
 }
 
 void Prepare(D3DPRESENT_PARAMETERS* p, HWND focus) {
@@ -240,7 +323,11 @@ void Prepare(D3DPRESENT_PARAMETERS* p, HWND focus) {
     p->Windowed = TRUE;
     p->FullScreen_RefreshRateInHz = 0;
     p->BackBufferCount = 1;
-    if (g_bars) p->SwapEffect = D3DSWAPEFFECT_COPY;  // the only one that allows a target in Present
+    if (g_bars) {
+        p->SwapEffect = D3DSWAPEFFECT_COPY;  // the only one that allows a target in Present
+        p->MultiSampleType = D3DMULTISAMPLE_NONE;  // and it does not go with anti-aliasing
+        p->MultiSampleQuality = 0;
+    }
 }
 
 void OnDevice(IDirect3DDevice9* dev) {
@@ -307,6 +394,18 @@ void DrawGamma(IDirect3DDevice9* dev) {
     if (target) target->Release();
     if (copy) copy->Release();
     back->Release();
+}
+
+void Simplify(D3DPRESENT_PARAMETERS* p) {
+    g_bars = false;
+    p->Windowed = TRUE;
+    p->FullScreen_RefreshRateInHz = 0;
+    p->BackBufferCount = 1;
+    p->BackBufferFormat = D3DFMT_UNKNOWN;
+    p->SwapEffect = D3DSWAPEFFECT_DISCARD;
+    p->MultiSampleType = D3DMULTISAMPLE_NONE;
+    p->MultiSampleQuality = 0;
+    p->PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
 }
 
 const RECT* Target() { return g_on && g_bars ? &g_target : nullptr; }

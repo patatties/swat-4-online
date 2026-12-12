@@ -27,6 +27,10 @@ bool FileExists(const std::wstring& path);
 // Appends a line to MyGames\logs\<name>.log with a timestamp.
 void Log(const wchar_t* name, const std::string& line);
 
+// The same, but only with "debug=1" in swat4online.ini or after --debug.
+bool DebugOn();
+void Debug(const std::string& line);
+
 std::string ReadTextFile(const std::wstring& path);
 bool WriteTextFile(const std::wstring& path, const std::string& text);
 

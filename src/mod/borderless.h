@@ -12,6 +12,9 @@ bool Install();
 // Before CreateDevice and Reset: turns a full-screen request into the window.
 void Prepare(D3DPRESENT_PARAMETERS* p, HWND focus);
 
+// When the video card refuses that: the plainest request there is.
+void Simplify(D3DPRESENT_PARAMETERS* p);
+
 // After CreateDevice.
 void OnDevice(IDirect3DDevice9* dev);
 

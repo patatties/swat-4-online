@@ -6,6 +6,7 @@
 
 #include <d3d9.h>
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ CreateDeviceFn oCreateDevice;
 ResetFn oReset;
 PresentFn oPresent;
 bool g_testing = false;
+std::wstring g_launcher;
 
 // A line of text as rectangles, relative to its top left corner.
 struct Line {
@@ -120,7 +122,7 @@ void DrawLabels(IDirect3DDevice9* dev) {
                 dev->Clear(2, bars, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
             }
             Rasterise(&label, std::wstring(L"swat4-online ") + util::Widen(SWAT4ONLINE_VERSION) +
-                                  (steam::Ready() ? L"  |  Steam" : L""), size);
+                                  (steam::Ready() ? L"  |  Steam" : L"") + L"  |  F8: feedback", size);
             Draw(dev, label, w - label.width - margin, h - label.height - margin, 0xFF8C8C8C);
         }
         if (!notice.empty()) {
@@ -149,18 +151,56 @@ void LogMemory() {
                           std::to_string(m.ullTotalVirtual >> 20) + " MB, " + std::to_string(handles) + " handles");
 }
 
+std::string Hex(HRESULT hr) {
+    char t[16];
+    std::snprintf(t, sizeof(t), "%08lx", static_cast<unsigned long>(hr));
+    return t;
+}
+
+// F8 in the menu opens the feedback form of the launcher.
+void FeedbackKey() {
+    static bool was = false;
+    const bool down = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+    const bool pressed = down && !was;
+    was = down;
+    if (!pressed || !engine::InMenu()) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid == GetCurrentProcessId()) OpenFeedback();
+}
+
 HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* s, const RECT* d, HWND w, const RGNDATA* r) {
     engine::Pump();
     LogMemory();
+    FeedbackKey();
     DrawLabels(dev);
     borderless::DrawGamma(dev);
     if (g_testing) testmode::BeforePresent(dev);
     const RECT* target = borderless::Target();
     const HRESULT hr = target ? oPresent(dev, nullptr, target, nullptr, nullptr) : oPresent(dev, s, d, w, r);
     static HRESULT last = D3D_OK;
-    if (FAILED(hr) && hr != last) util::Log(L"mod", "beeld: Present geeft " + std::to_string(hr));
+    if (FAILED(hr) && hr != last) util::Log(L"mod", "beeld: Present geeft " + Hex(hr));
     last = hr;
     return hr;
+}
+
+std::string Describe(const D3DPRESENT_PARAMETERS& p) {
+    char t[256];
+    std::snprintf(t, sizeof(t), "%ux%u formaat %d buffers %u aa %d/%lu wissel %d venster %d diepte %d/%d vlaggen %lx hz %u interval %lx",
+                  p.BackBufferWidth, p.BackBufferHeight, p.BackBufferFormat, p.BackBufferCount, p.MultiSampleType, p.MultiSampleQuality,
+                  p.SwapEffect, p.Windowed, p.EnableAutoDepthStencil, p.AutoDepthStencilFormat, p.Flags, p.FullScreen_RefreshRateInHz,
+                  p.PresentationInterval);
+    return t;
+}
+
+// Video card and screen, for feedback.
+void LogCard(IDirect3D9* d3d) {
+    D3DADAPTER_IDENTIFIER9 id{};
+    D3DDISPLAYMODE mode{};
+    if (FAILED(d3d->GetAdapterIdentifier(0, 0, &id)) || FAILED(d3d->GetAdapterDisplayMode(0, &mode))) return;
+    util::Log(L"mod", std::string("beeld: ") + id.Description + ", driver " + std::to_string(LOWORD(id.DriverVersion.LowPart)) + ", scherm " +
+                          std::to_string(mode.Width) + "x" + std::to_string(mode.Height) + "@" + std::to_string(mode.RefreshRate) + ", " +
+                          std::to_string(d3d->GetAdapterCount()) + " scherm(en)");
 }
 
 HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
@@ -168,7 +208,15 @@ HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* 
     dev->GetCreationParameters(&made);
     borderless::Prepare(p, made.hFocusWindow);
     if (g_testing) testmode::ForceWindowed(p, nullptr);
-    return oReset(dev, p);
+    util::Debug("beeld: Reset " + Describe(*p));
+    HRESULT hr = oReset(dev, p);
+    if (hr == D3DERR_INVALIDCALL && p->Windowed) {
+        util::Log(L"mod", "beeld: Reset geweigerd, eenvoudiger geprobeerd: " + Describe(*p));
+        borderless::Simplify(p);
+        hr = oReset(dev, p);
+    }
+    if (FAILED(hr)) util::Log(L"mod", "beeld: Reset geeft " + Hex(hr));
+    return hr;
 }
 
 template <typename T>
@@ -181,11 +229,18 @@ void HookVtable(void* object, int slot, T detour, T* original) {
 HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
                                          D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
     const bool full = !p->Windowed;
+    util::Debug("beeld: gevraagd " + Describe(*p));
     borderless::Prepare(p, focus);
     if (g_testing) testmode::ForceWindowed(p, focus);
-    const HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
+    util::Debug("beeld: gemaakt " + Describe(*p));
+    HRESULT hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
+    if (FAILED(hr) && full) {
+        util::Log(L"mod", "beeld: CreateDevice geeft " + Hex(hr) + ", eenvoudiger geprobeerd: " + Describe(*p));
+        borderless::Simplify(p);
+        hr = oCreateDevice(d3d, adapter, type, focus, flags, p, out);
+    }
     util::Log(L"mod", "beeld: " + std::to_string(p->BackBufferWidth) + "x" + std::to_string(p->BackBufferHeight) +
-                          (full ? " in een venster zonder rand" : " venster") + (SUCCEEDED(hr) ? "" : " MISLUKT"));
+                          (full ? " in een venster zonder rand" : " venster") + (SUCCEEDED(hr) ? "" : " MISLUKT " + Hex(hr)));
     if (SUCCEEDED(hr) && out && *out) borderless::OnDevice(*out);
     if (SUCCEEDED(hr) && out && *out && !oReset) {
         HookVtable(*out, 16, &hkReset, &oReset);
@@ -197,14 +252,32 @@ HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTY
 
 IDirect3D9* WINAPI hkDirect3DCreate9(UINT sdk) {
     IDirect3D9* d3d = g_testing ? testmode::CreateD3D(sdk) : oDirect3DCreate9(sdk);
-    if (d3d && !oCreateDevice) HookVtable(d3d, 16, &hkCreateDevice, &oCreateDevice);
+    if (d3d && !oCreateDevice) {
+        LogCard(d3d);
+        HookVtable(d3d, 16, &hkCreateDevice, &oCreateDevice);
+    }
     return d3d;
 }
 
 }  // namespace
 
-bool Install(bool testing) {
+void OpenFeedback() {
+    std::wstring cmd = L"\"" + g_launcher + L"\" --feedback";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(g_launcher.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, util::Parent(g_launcher).c_str(), &si, &pi)) {
+        util::Log(L"mod", "feedback: formulier niet geopend, fout " + std::to_string(GetLastError()));
+        return;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+bool Install(bool testing, const std::wstring& bin) {
     g_testing = testing;
+    g_launcher = bin.substr(0, bin.find_last_of(L'.')) + L".exe";
     LoadLibraryW(L"d3d9.dll");
     const bool ok = MH_CreateHookApi(L"d3d9.dll", "Direct3DCreate9", reinterpret_cast<LPVOID>(&hkDirect3DCreate9),
                                      reinterpret_cast<LPVOID*>(&oDirect3DCreate9)) == MH_OK;

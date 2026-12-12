@@ -326,7 +326,9 @@ void PrepareSettings(const std::wstring& baseDir, const std::wstring& home) {
     if (own.empty())
         own = "# swat4-online\r\n"
               "# fps_limit: 0 = verversingssnelheid van het scherm, -1 = zoals het oude spel, of een getal\r\n"
-              "fps_limit=0\r\n";
+              "fps_limit=0\r\n"
+              "# debug: 1 = uitgebreid logboek in logs\\mod.log\r\n"
+              "debug=0\r\n";
     g_fpsLimit = std::atoi(util::IniGet(own, "fps_limit").c_str());
     if (g_fpsLimit > 0) g_fpsLimit = std::max(30, g_fpsLimit);
 

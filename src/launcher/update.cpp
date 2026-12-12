@@ -330,11 +330,21 @@ int ApplySingle(const std::wstring& target, DWORD parentPid, const std::wstring&
     }
     // A virus scanner or OneDrive can hold the file for a moment. A running game holds it for
     // longer; then this update waits for the next start.
+    wchar_t test[8] = {};
+    const bool quiet = GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) != 0;
     bool writable = false;
-    for (int i = 0; i < 20 && !writable; ++i) {
-        HANDLE h = CreateFileW(target.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-        writable = h != INVALID_HANDLE_VALUE;
-        if (writable) CloseHandle(h); else Sleep(250);
+    while (!writable) {
+        for (int i = 0; i < 20 && !writable; ++i) {
+            HANDLE h = CreateFileW(target.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            writable = h != INVALID_HANDLE_VALUE;
+            if (writable) CloseHandle(h); else Sleep(250);
+        }
+        if (writable || quiet) break;
+        if (MessageBoxW(nullptr,
+                        L"Er is een nieuwe versie van SWAT 4, maar de oude is nog in gebruik. Waarschijnlijk staat SWAT 4 nog "
+                        L"open, misschien achter een foutmelding.\n\nSluit SWAT 4 en kies Opnieuw. Met Annuleren start de oude versie.",
+                        L"SWAT 4", MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) != IDRETRY)
+            break;
     }
     if (!writable) {
         util::Log(L"update", "de exe is in gebruik of alleen-lezen, update overgeslagen");

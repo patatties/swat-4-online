@@ -3,6 +3,8 @@
 //
 //   SWAT 4.exe [arguments]              play
 //   SWAT 4.exe --swat4 [arguments]      start the original SWAT 4 instead
+//   SWAT 4.exe --debug [arguments]      the same, with a detailed log
+//   SWAT 4.exe --feedback               the form that prepares a GitHub issue
 //   SWAT 4.exe --pack <game> [<mod>]    build "<exe name>.bin" from your own game folder
 //   SWAT 4.exe --add-mod <mod>          replace the mod files in the .bin
 //   SWAT 4.exe --single <target.exe>   put launcher and .bin together in one exe
@@ -19,6 +21,7 @@
 #include "../common/util.h"
 #include "../mod/testmode.h"
 #include "brand.h"
+#include "feedback.h"
 #include "pack.h"
 #include "update.h"
 
@@ -301,6 +304,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::vector<std::wstring> args(argv + 1, argv + argc);
     LocalFree(argv);
+    if (!args.empty() && args[0] == L"--debug") {
+        SetEnvironmentVariableW(L"SWAT4ONLINE_DEBUG", L"1");
+        args.erase(args.begin());
+    }
     const std::wstring first = args.empty() ? L"" : args[0];
 
     if (first == L"--pack") {
@@ -358,6 +365,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!CopyFileW(util::ModulePath(nullptr).c_str(), args[2].c_str(), FALSE)) return 6;
         return BrandWithIcon(args[1], args[2]);
     }
+    if (first == L"--feedback") return feedback::ShowForm(util::Widen(SWAT4ONLINE_VERSION));
     if (first == L"--version") {
         AttachOutput();
         std::printf("%s\n", SWAT4ONLINE_VERSION);
@@ -370,5 +378,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     const Game& game = first == L"--swat4" ? kSwat4 : kTss;
     if (first == L"--swat4" || first == L"--tss") args.erase(args.begin());
+    feedback::AfterCrash(util::MyGamesDir() + L"\\" + game.dir, util::Widen(SWAT4ONLINE_VERSION));
     return Launch(game, args);
 }

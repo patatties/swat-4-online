@@ -24,6 +24,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "d3d.h"
 #include "engine.h"
 #include "steam.h"
 
@@ -39,10 +40,6 @@ decltype(&ClipCursor) oClipCursor;
 decltype(&SetCursorPos) oSetCursorPos;
 decltype(&GetCursorPos) oGetCursorPos;
 decltype(&GetForegroundWindow) oGetForegroundWindow;
-decltype(&ChangeDisplaySettingsA) oChangeA;
-decltype(&ChangeDisplaySettingsW) oChangeW;
-decltype(&ChangeDisplaySettingsExA) oChangeExA;
-decltype(&ChangeDisplaySettingsExW) oChangeExW;
 
 POINT g_cursor{400, 300};  // the test's own cursor, in screen coordinates
 
@@ -70,10 +67,6 @@ decltype(&CreateMutexA) oCreateMutexA;
 decltype(&CreateMutexW) oCreateMutexW;
 HANDLE WINAPI OwnMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR) { return oCreateMutexA(sa, owner, nullptr); }
 HANDLE WINAPI OwnMutexW(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCWSTR) { return oCreateMutexW(sa, owner, nullptr); }
-LONG WINAPI NoChangeA(DEVMODEA*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
-LONG WINAPI NoChangeW(DEVMODEW*, DWORD) { return DISP_CHANGE_SUCCESSFUL; }
-LONG WINAPI NoChangeExA(LPCSTR, DEVMODEA*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
-LONG WINAPI NoChangeExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return DISP_CHANGE_SUCCESSFUL; }
 
 DWORD WINAPI MuteLoop(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -312,6 +305,8 @@ void Run(const std::string& line) {
         steam::TestInvite(x);
     } else if (cmd == "exec" && std::sscanf(line.c_str(), "%*s %399[^\r\n]", text) == 1) {
         engine::Command(util::Widen(text));
+    } else if (cmd == "feedback") {
+        d3d::OpenFeedback();
     } else if (cmd == "quit") {
         PostMessageA(g_window, WM_CLOSE, 0, 0);
     }
@@ -419,10 +414,6 @@ bool EnableTestMode(const std::wstring& home) {
     ok &= Hook(L"user32.dll", "SetCursorPos", &FakeSetCursorPos, &oSetCursorPos);
     ok &= Hook(L"user32.dll", "GetCursorPos", &FakeGetCursorPos, &oGetCursorPos);
     ok &= Hook(L"user32.dll", "GetForegroundWindow", &FakeForeground, &oGetForegroundWindow);
-    ok &= Hook(L"user32.dll", "ChangeDisplaySettingsA", &NoChangeA, &oChangeA);
-    ok &= Hook(L"user32.dll", "ChangeDisplaySettingsW", &NoChangeW, &oChangeW);
-    ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExA", &NoChangeExA, &oChangeExA);
-    ok &= Hook(L"user32.dll", "ChangeDisplaySettingsExW", &NoChangeExW, &oChangeExW);
     ok &= Hook(L"kernel32.dll", "CreateMutexA", &OwnMutexA, &oCreateMutexA);
     ok &= Hook(L"kernel32.dll", "CreateMutexW", &OwnMutexW, &oCreateMutexW);
     ok &= Hook(L"dinput8.dll", "DirectInput8Create", &hkDirectInput8Create, &oDirectInput8Create);
