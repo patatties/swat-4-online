@@ -45,3 +45,9 @@ Daarna maak je met je eigen spelmap (met `Content` en `ContentExpansion`) het da
 - Registerwaarden van het spel komen in `registry.ini` in diezelfde map. In het Windows-register komt niets.
 - De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij.
 - Achtergrondtests: `SWAT4ONLINE_TESTMODE=1` (geen geluid, focus of muis), `SWAT4ONLINE_HOME=<map>` (apart profiel) en `SWAT4ONLINE_NOUPDATE=1`.
+
+## Stand van zaken (2026-12-12)
+
+- Inpakken van het echte spel werkt. Beide spellen laden uit de `.bin` en starten, maar liepen in de achtergrondtest vast.
+- **Start het spel nog niet met `SWAT4ONLINE_TESTMODE=1` op een pc waar iemand werkt.** Het spel negeert `StartupFullscreen=False` en schakelt het scherm steeds naar 800x600 volledig scherm. Waarschijnlijk loopt het vast doordat de testmodus tegelijk de focus weigert.
+- Eerst nodig: de testmodus moet Direct3D 9 (`CreateDevice` en `Reset`) dwingen om in een venster te draaien. Daarna pas opnieuw testen, ook zonder testmodus.

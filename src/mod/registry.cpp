@@ -39,6 +39,8 @@ decltype(&RegSetValueExA) oSetA;
 decltype(&RegSetValueExW) oSetW;
 decltype(&RegDeleteValueA) oDeleteA;
 decltype(&RegDeleteValueW) oDeleteW;
+decltype(&RegDeleteKeyA) oDeleteKeyA;
+decltype(&RegDeleteKeyW) oDeleteKeyW;
 decltype(&RegCloseKey) oClose;
 
 std::string Lower(std::string s) {
@@ -53,7 +55,7 @@ bool IsText(DWORD t) { return t == REG_SZ || t == REG_EXPAND_SZ || t == REG_MULT
 bool IsGameKey(const std::string& k) {
     return k.find("swat 4") != std::string::npos || k.find("swat4") != std::string::npos ||
            k.find("irrational games") != std::string::npos || k.find("stetchkov") != std::string::npos ||
-           k.find("software\\sierra") != std::string::npos;
+           k.find("software\\sierra") != std::string::npos || k.find("software\\gamespy") != std::string::npos;
 }
 
 // Finds the key path when the key belongs to the game, directly or below an open fake key.
@@ -187,7 +189,10 @@ LSTATUS APIENTRY hkQueryA(HKEY k, LPCSTR n, LPDWORD res, LPDWORD type, LPBYTE da
     std::string id;
     if (!FakeValue(k, A(n), &id)) return oQueryA(k, n, res, type, data, cb);
     auto it = g_values.find(id);
-    if (it == g_values.end()) return ERROR_FILE_NOT_FOUND;
+    if (it == g_values.end()) {
+        util::Log(L"mod", "registry: waarde afwezig: " + id);
+        return ERROR_FILE_NOT_FOUND;
+    }
     return Answer(it->second.bytes, it->second.type, type, data, cb);
 }
 LSTATUS APIENTRY hkQueryW(HKEY k, LPCWSTR n, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb) {
@@ -195,7 +200,10 @@ LSTATUS APIENTRY hkQueryW(HKEY k, LPCWSTR n, LPDWORD res, LPDWORD type, LPBYTE d
     std::string id;
     if (!FakeValue(k, A(n), &id)) return oQueryW(k, n, res, type, data, cb);
     auto it = g_values.find(id);
-    if (it == g_values.end()) return ERROR_FILE_NOT_FOUND;
+    if (it == g_values.end()) {
+        util::Log(L"mod", "registry: waarde afwezig: " + id);
+        return ERROR_FILE_NOT_FOUND;
+    }
     std::string b = it->second.bytes;
     if (IsText(it->second.type)) {
         std::wstring w = util::Widen(b, CP_ACP);
@@ -236,6 +244,30 @@ LSTATUS APIENTRY hkDeleteW(HKEY k, LPCWSTR n) {
     std::string id;
     return FakeValue(k, A(n), &id) ? Erase(id) : oDeleteW(k, n);
 }
+LSTATUS EraseKey(const std::string& path) {
+    const std::string prefix = path + "|";
+    bool found = false;
+    for (auto it = g_values.begin(); it != g_values.end();) {
+        if (it->first.compare(0, prefix.size(), prefix) == 0) {
+            it = g_values.erase(it);
+            found = true;
+        } else {
+            ++it;
+        }
+    }
+    if (found) Save();
+    return found ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+LSTATUS APIENTRY hkDeleteKeyA(HKEY r, LPCSTR s) {
+    std::lock_guard<std::recursive_mutex> l(g_lock);
+    std::string p;
+    return Resolve(r, A(s), &p) ? EraseKey(p) : oDeleteKeyA(r, s);
+}
+LSTATUS APIENTRY hkDeleteKeyW(HKEY r, LPCWSTR s) {
+    std::lock_guard<std::recursive_mutex> l(g_lock);
+    std::string p;
+    return Resolve(r, A(s), &p) ? EraseKey(p) : oDeleteKeyW(r, s);
+}
 LSTATUS APIENTRY hkClose(HKEY k) {
     std::lock_guard<std::recursive_mutex> l(g_lock);
     if (g_handles.erase(k)) return ERROR_SUCCESS;
@@ -269,6 +301,8 @@ bool Install(const std::wstring& homeDir) {
     ok &= Hook("RegSetValueExW", &hkSetW, &oSetW);
     ok &= Hook("RegDeleteValueA", &hkDeleteA, &oDeleteA);
     ok &= Hook("RegDeleteValueW", &hkDeleteW, &oDeleteW);
+    ok &= Hook("RegDeleteKeyA", &hkDeleteKeyA, &oDeleteKeyA);
+    ok &= Hook("RegDeleteKeyW", &hkDeleteKeyW, &oDeleteKeyW);
     ok &= Hook("RegCloseKey", &hkClose, &oClose);
     return ok;
 }

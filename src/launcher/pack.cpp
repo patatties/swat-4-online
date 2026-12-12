@@ -21,7 +21,7 @@ struct Source {
 
 bool SkipDir(const std::string& rel) {
     // User state and dead services never go into the .dat.
-    static const char* kSkip[] = {"__mod__", "__redist", "commonappdata", "tmp", "app"};
+    static const char* kSkip[] = {"__mod__", "__support", "__redist", "commonappdata", "tmp", "app"};
     for (const char* s : kSkip)
         if (rel == s) return true;
     return false;
@@ -35,7 +35,8 @@ bool SkipFile(const std::string& rel) {
     if (ends(".log") || ends(".tmp") || ends(".dmp")) return true;
     size_t slash = rel.find_last_of('\\');
     std::string name = slash == std::string::npos ? rel : rel.substr(slash + 1);
-    if (name.rfind("unins", 0) == 0) return true;
+    if (name.rfind("unins", 0) == 0 || name.rfind("goggame-", 0) == 0) return true;
+    if (rel == "swat4_sdk.zip" || rel == "webcache.zip") return true;
     if (name == "thumbs.db" || name == "desktop.ini") return true;
     return false;
 }
