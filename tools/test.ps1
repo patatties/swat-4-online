@@ -6,7 +6,7 @@
 param(
     [Parameter(Position = 0)][string]$Do = "status",
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Lines,
-    [string]$Game = "swat4", [string]$Out = "C:\swat4work\out", [string]$TestHome = "C:\swat4work\home",
+    [string]$Game = "swat4", [string]$Out = "W:\GamesDev\swat-4\work\out", [string]$TestHome = "W:\GamesDev\swat-4\work\home",
     [string]$Name = "shot.png", [string]$GameArgs = "", [int]$Peer = 0, [switch]$Steam, [string]$Screen = ""
 )
 $ErrorActionPreference = "Stop"

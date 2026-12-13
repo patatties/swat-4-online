@@ -1,0 +1,12 @@
+{
+  "id": "swat-4",
+  "title": "SWAT 4",
+  "type": "mod",
+  "version": "0.1.4",
+  "requires_vanilla": { "files": ["ContentExpansion/System/Swat4X.exe", "Content/System/Swat4.exe"] },
+  "entry": "SWAT 4.exe",
+  "args": { "default": "--tss", "expansion": "--tss", "original": "--original" },
+  "update": { "provider": "github-releases", "repo": "patatties/swat-4-online", "assets": ["mod-manifest.txt", "swat4online.dll", "swat4-online-launcher.exe"] },
+  "save_dir": "%DOCUMENTS%\\My Games\\SWAT 4",
+  "multiplayer": { "lan": true, "steam": true, "steam_app_id": 480 }
+}

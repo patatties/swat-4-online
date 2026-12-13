@@ -13,7 +13,7 @@
 namespace feedback {
 namespace {
 
-const char kIssuePage[] = "https://github.com/patatties/swat4-online/issues/new";
+const char kIssuePage[] = "https://github.com/patatties/swat-4-online/issues/new";
 // GitHub refuses addresses above about 8000 characters.
 constexpr size_t kMaxUrl = 6500;
 constexpr size_t kMaxReport = 50000;  // an issue holds 65536 characters
