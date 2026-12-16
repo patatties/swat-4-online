@@ -10,6 +10,8 @@ param(
     [string]$Name = "shot.png", [string]$GameArgs = "", [int]$Peer = 0, [switch]$Steam, [string]$Screen = ""
 )
 $ErrorActionPreference = "Stop"
+$Out = [IO.Path]::GetFullPath($Out)
+$TestHome = [IO.Path]::GetFullPath($TestHome)
 $test = "$TestHome\test"
 $pidFile = "$TestHome\test.pid"
 function Get-Test { if (Test-Path $pidFile) { Get-Process -Id (Get-Content $pidFile) -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$TestHome\*" } } }

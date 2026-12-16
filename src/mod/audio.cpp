@@ -10,7 +10,8 @@
 //     The method lives in mmdevapi.dll, which is loaded later, so it is hooked as soon as the first
 //     MMDeviceEnumerator exists: through CoCreateInstance(Ex), or else from a thread started here.
 //   * waveInOpen/waveOutOpen: any device number becomes WAVE_MAPPER, without the communications flag.
-//   * DirectSound(Capture)Create(8): a chosen device becomes the default device.
+//   * DirectSound(Capture)Create(8), and Initialize of DirectSound made through COM: a chosen device (such
+//     as the voice device {DEF00002-...}) becomes the default device.
 // Each choice is written to mod.log ("audio: ..."), with the default devices of Windows at the start.
 #include "audio.h"
 
@@ -19,9 +20,11 @@
 #include <mmdeviceapi.h>
 #include <objbase.h>
 #include <mmsystem.h>
+#include <dsound.h>
 
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include "../../third_party/minhook/include/MinHook.h"
@@ -35,10 +38,15 @@ namespace audio {
 namespace {
 
 // ---- logging -----------------------------------------------------------------------------
-// Every device choice is logged (a limited number of lines), so a mod.log shows where sound and microphone go.
-std::atomic<int> g_lines{0};
+// Every distinct device choice is logged once, so a mod.log shows where sound and microphone go.
+std::mutex g_noteLock;
+std::set<std::string> g_noted;
 void Note(const std::string& line) {
-    if (g_lines.fetch_add(1) < 80) util::Log(L"mod", "audio: " + line);
+    {
+        std::lock_guard<std::mutex> lock(g_noteLock);
+        if (g_noted.size() >= 200 || !g_noted.insert(line).second) return;
+    }
+    util::Log(L"mod", "audio: " + line);
 }
 
 // PKEY_Device_FriendlyName, here so no extra library is needed.
@@ -73,9 +81,7 @@ const char* RoleText(ERole role) {
 
 // ---- MMDevAPI ----------------------------------------------------------------------------
 using GetDefaultFn = HRESULT(STDMETHODCALLTYPE*)(IMMDeviceEnumerator*, EDataFlow, ERole, IMMDevice**);
-using GetDeviceFn = HRESULT(STDMETHODCALLTYPE*)(IMMDeviceEnumerator*, LPCWSTR, IMMDevice**);
 GetDefaultFn oGetDefault;
-GetDeviceFn oGetDevice;
 std::atomic<bool> g_enumHooked{false};
 std::mutex g_enumLock;
 thread_local bool t_inside = false;  // our own lookups are not logged
@@ -84,20 +90,10 @@ HRESULT STDMETHODCALLTYPE hkGetDefault(IMMDeviceEnumerator* self, EDataFlow flow
     const ERole asked = role;
     if (role == eCommunications) role = eConsole;
     const HRESULT hr = oGetDefault(self, flow, role, out);
-    if (!t_inside && g_lines < 80) {
+    if (!t_inside) {
         t_inside = true;
         Note(std::string("MMDevAPI ") + FlowText(flow) + ", gevraagd " + RoleText(asked) + ", gegeven " +
              (SUCCEEDED(hr) && out ? Name(*out) : "fout " + std::to_string(hr)));
-        t_inside = false;
-    }
-    return hr;
-}
-
-HRESULT STDMETHODCALLTYPE hkGetDevice(IMMDeviceEnumerator* self, LPCWSTR id, IMMDevice** out) {
-    const HRESULT hr = oGetDevice(self, id, out);
-    if (!t_inside && g_lines < 80) {
-        t_inside = true;
-        Note("MMDevAPI vast apparaat " + (SUCCEEDED(hr) && out ? Name(*out) : "fout " + std::to_string(hr)));
         t_inside = false;
     }
     return hr;
@@ -108,17 +104,65 @@ void HookEnumerator(IMMDeviceEnumerator* en) {
     if (!en || g_enumHooked) return;
     std::lock_guard<std::mutex> lock(g_enumLock);
     if (g_enumHooked) return;
-    // IUnknown (3), EnumAudioEndpoints, GetDefaultAudioEndpoint, GetDevice
-    void** vtbl = *reinterpret_cast<void***>(en);
-    if (MH_CreateHook(vtbl[4], reinterpret_cast<void*>(&hkGetDefault), reinterpret_cast<void**>(&oGetDefault)) ==
+    void* target = (*reinterpret_cast<void***>(en))[4];  // IUnknown (3), EnumAudioEndpoints, GetDefaultAudioEndpoint
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&hkGetDefault), reinterpret_cast<void**>(&oGetDefault)) ==
             MH_OK &&
-        MH_CreateHook(vtbl[5], reinterpret_cast<void*>(&hkGetDevice), reinterpret_cast<void**>(&oGetDevice)) ==
-            MH_OK &&
-        MH_EnableHook(vtbl[4]) == MH_OK && MH_EnableHook(vtbl[5]) == MH_OK) {
+        MH_EnableHook(target) == MH_OK) {
         g_enumHooked = true;
         util::Debug("audio: MMDevAPI vastgehaakt");
     } else {
         util::Log(L"mod", "audio: MMDevAPI niet vastgehaakt");
+    }
+}
+
+// DirectSound made through COM (CoCreateInstance, then Initialize with a device GUID, such as the voice device):
+// Initialize gets no GUID, so the default device.
+using InitFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, const GUID*);
+InitFn oDsInit, oDsCaptureInit;
+std::mutex g_dsLock;
+
+HRESULT STDMETHODCALLTYPE hkDsInit(IUnknown* self, const GUID* device) {
+    const HRESULT hr = oDsInit(self, nullptr);
+    Note("DirectSound (COM) gevraagd " + GuidText(device) + ", gegeven standaard" +
+         (FAILED(hr) ? ", fout " + std::to_string(hr) : ""));
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE hkDsCaptureInit(IUnknown* self, const GUID* device) {
+    const HRESULT hr = oDsCaptureInit(self, nullptr);
+    Note("DirectSoundCapture (COM) gevraagd " + GuidText(device) + ", gegeven standaard" +
+         (FAILED(hr) ? ", fout " + std::to_string(hr) : ""));
+    return hr;
+}
+
+void HookInitialize(IUnknown* object, REFIID iid, size_t slot, void* detour, InitFn* original) {
+    IUnknown* itf = nullptr;
+    if (!object || FAILED(object->QueryInterface(iid, reinterpret_cast<void**>(&itf)))) return;
+    void* target = (*reinterpret_cast<void***>(itf))[slot];
+    itf->Release();
+    std::lock_guard<std::mutex> lock(g_dsLock);
+    if (*original) return;
+    if (MH_CreateHook(target, detour, reinterpret_cast<void**>(original)) != MH_OK || MH_EnableHook(target) != MH_OK)
+        util::Log(L"mod", "audio: DirectSound (COM) niet vastgehaakt");
+}
+
+// Called for every object made through COM.
+void Created(REFCLSID clsid, IUnknown* object) {
+    if (!object) return;
+    if (!g_enumHooked && IsEqualCLSID(clsid, __uuidof(MMDeviceEnumerator))) {
+        IMMDeviceEnumerator* en = nullptr;
+        if (SUCCEEDED(object->QueryInterface(__uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&en)))) {
+            HookEnumerator(en);
+            en->Release();
+        }
+    } else if (!oDsInit && (IsEqualCLSID(clsid, CLSID_DirectSound) || IsEqualCLSID(clsid, CLSID_DirectSound8))) {
+        // IUnknown (3), CreateSoundBuffer, GetCaps, DuplicateSoundBuffer, SetCooperativeLevel, Compact,
+        // GetSpeakerConfig, SetSpeakerConfig, Initialize
+        HookInitialize(object, IID_IDirectSound, 10, reinterpret_cast<void*>(&hkDsInit), &oDsInit);
+    } else if (!oDsCaptureInit &&
+               (IsEqualCLSID(clsid, CLSID_DirectSoundCapture) || IsEqualCLSID(clsid, CLSID_DirectSoundCapture8))) {
+        // IUnknown (3), CreateCaptureBuffer, GetCaps, Initialize
+        HookInitialize(object, IID_IDirectSoundCapture, 5, reinterpret_cast<void*>(&hkDsCaptureInit),
+                       &oDsCaptureInit);
     }
 }
 
@@ -129,32 +173,19 @@ CoCreateExFn oCoCreateEx;
 
 HRESULT WINAPI hkCoCreate(REFCLSID clsid, LPUNKNOWN outer, DWORD ctx, REFIID iid, LPVOID* out) {
     const HRESULT hr = oCoCreate(clsid, outer, ctx, iid, out);
-    if (SUCCEEDED(hr) && !g_enumHooked && out && *out && IsEqualCLSID(clsid, __uuidof(MMDeviceEnumerator))) {
-        IMMDeviceEnumerator* en = nullptr;
-        if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(__uuidof(IMMDeviceEnumerator),
-                                                                    reinterpret_cast<void**>(&en)))) {
-            HookEnumerator(en);
-            en->Release();
-        }
-    }
+    if (SUCCEEDED(hr) && out) Created(clsid, static_cast<IUnknown*>(*out));
     return hr;
 }
 
 HRESULT WINAPI hkCoCreateEx(REFCLSID clsid, IUnknown* outer, DWORD ctx, COSERVERINFO* server, DWORD count,
                             MULTI_QI* results) {
     const HRESULT hr = oCoCreateEx(clsid, outer, ctx, server, count, results);
-    if (SUCCEEDED(hr) && !g_enumHooked && results && IsEqualCLSID(clsid, __uuidof(MMDeviceEnumerator))) {
-        for (DWORD i = 0; i < count; ++i) {
-            if (FAILED(results[i].hr) || !results[i].pItf) continue;
-            IMMDeviceEnumerator* en = nullptr;
-            if (SUCCEEDED(results[i].pItf->QueryInterface(__uuidof(IMMDeviceEnumerator),
-                                                          reinterpret_cast<void**>(&en)))) {
-                HookEnumerator(en);
-                en->Release();
+    if (SUCCEEDED(hr) && results)
+        for (DWORD i = 0; i < count; ++i)
+            if (SUCCEEDED(results[i].hr) && results[i].pItf) {
+                Created(clsid, results[i].pItf);
                 break;
             }
-        }
-    }
     return hr;
 }
 
@@ -235,6 +266,15 @@ DWORD WINAPI HookLater(LPVOID) {
             t_inside = false;
         }
         en->Release();
+    }
+    // Hook Initialize of DirectSound's COM objects before the game makes its own.
+    for (const CLSID* clsid : {&CLSID_DirectSound, &CLSID_DirectSoundCapture}) {
+        IUnknown* object = nullptr;
+        if (SUCCEEDED(CoCreateInstance(*clsid, nullptr, CLSCTX_INPROC_SERVER, IID_IUnknown,
+                                       reinterpret_cast<void**>(&object)))) {
+            Created(*clsid, object);
+            object->Release();
+        }
     }
     if (SUCCEEDED(init)) CoUninitialize();
     const HMODULE ds = LoadLibraryW(L"dsound.dll");
