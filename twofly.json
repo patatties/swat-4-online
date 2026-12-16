@@ -2,7 +2,7 @@
   "id": "swat-4",
   "title": "SWAT 4",
   "type": "mod",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "requires_vanilla": { "files": ["ContentExpansion/System/Swat4X.exe", "Content/System/Swat4.exe"] },
   "entry": "SWAT 4.exe",
   "args": { "default": "--tss", "expansion": "--tss", "original": "--original" },

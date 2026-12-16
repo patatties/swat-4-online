@@ -64,6 +64,7 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 ### Geluid
 
 - Geluid en microfoon gaan altijd via de standaardapparaten van Windows (Instellingen, Geluid), nooit via de communicatieapparaten. Een Bluetooth-headset schakelt daardoor alleen naar de belmodus (hands-free) als hij ook je standaardmicrofoon is.
+- `logs\mod.log` toont bij elke start de standaardapparaten van Windows en welk apparaat het spel voor geluid en microfoon krijgt (regels met `audio:`).
 
 ### Logs en feedback
 
