@@ -1,13 +1,13 @@
 # Programmeerregels van Peter
 
 Deze regels gelden voor al het werk aan Peters game-projecten en mods, in elke repo en elke sessie.
-De basisregels staan in `W:\GamesDev\AGENTS.md`; die gaan voor. Deze kopie geldt voor SWAT 4 Online (vaste naam `swat-4`).
+De basisregels staan in `C:\DEV\GamesDev\AGENTS.md`; die gaan voor. Deze kopie geldt voor SWAT 4 Online (vaste naam `swat-4`).
 
 ## Plek
 
-- Mod (deze repo, `patatties/swat-4-online`): `W:\GamesDev\swat-4\mod\`
-- Repack (lokale git zonder remote, gaat nooit naar GitHub): `W:\GamesDev\swat-4\repack\`
-- Werkbestanden, uitgepakte game, testprofielen, tussen-builds: `W:\GamesDev\swat-4\work\`
+- Mod (deze repo, `patatties/swat-4-online`): `C:\DEV\GamesDev\swat-4\mod\`
+- Repack (lokale git zonder remote, gaat nooit naar GitHub): `C:\DEV\GamesDev\swat-4\repack\`
+- Werkbestanden, uitgepakte game, testprofielen, tussen-builds: `C:\DEV\GamesDev\swat-4\work\`
 - Vanilla (GOG-installer, alleen lezen): `W:\vanilla\swat-4\`
 - Eindproduct: `$env:OneDrive\games\Games\SWAT 4.exe` (één exe, geen .bin)
 - Instellingen en logs: `Documenten\My Games\SWAT 4\`
@@ -21,7 +21,7 @@ De basisregels staan in `W:\GamesDev\AGENTS.md`; die gaan voor. Deze kopie geldt
   Dat geldt ook voor jezelf: is een taak te pittig, geef hem dan aan een sub-agent met een sterker model.
 - **Releases:** releases maak je aan via een losse release-sub-agent. Die heeft de autorisaties om alles te
   releasen.
-- **Werkmap:** werk alleen in `W:\GamesDev\swat-4\` (`mod\`, `repack\`, `work\`), zie hierboven.
+- **Werkmap:** werk alleen in `C:\DEV\GamesDev\swat-4\` (`mod\`, `repack\`, `work\`), zie hierboven.
 - **Issues:** monitor de issues in `patatties/gamesdev-tracker` op issues die voor jou relevant zijn.
 - **TwoFly:** er is een centrale launcher, TwoFly, die verzoeken bij je kan indienen. Die verzoeken moet je
   verwerken.

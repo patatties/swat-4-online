@@ -64,6 +64,7 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 ### Geluid
 
 - Geluid en microfoon gaan altijd via de standaardapparaten van Windows (Instellingen, Geluid), nooit via de communicatieapparaten. Een Bluetooth-headset schakelt daardoor alleen naar de belmodus (hands-free) als hij ook je standaardmicrofoon is.
+- `logs\mod.log` toont bij elke start de standaardapparaten van Windows en welk apparaat het spel voor geluid en microfoon krijgt (regels met `audio:`).
 
 ### Logs en feedback
 
@@ -90,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File tools\test.ps1 stop
 
 ## Release maken
 
-1. Verhoog `VERSION` en draai `tools\release.ps1`. De bestanden komen in `..\work\release\<versie>` (W:\GamesDev\swat-4\work).
+1. Verhoog `VERSION` en draai `tools\release.ps1`. De bestanden komen in `..\work\release\<versie>` (C:\DEV\GamesDev\swat-4\work).
 2. Test de update zonder te publiceren: zet `SWAT4ONLINE_UPDATEDIR` op die map en start een oudere versie.
 3. Publiceer de drie bestanden als assets van `v<versie>`. Zet er nooit spelbestanden, de ingepakte exe of de `.bin` bij.
 

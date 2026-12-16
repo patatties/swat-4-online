@@ -6,10 +6,12 @@
 param(
     [Parameter(Position = 0)][string]$Do = "status",
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Lines,
-    [string]$Game = "swat4", [string]$Out = "W:\GamesDev\swat-4\work\out", [string]$TestHome = "W:\GamesDev\swat-4\work\home",
+    [string]$Game = "swat4", [string]$Out = "$PSScriptRoot\..\..\work\out", [string]$TestHome = "$PSScriptRoot\..\..\work\home",
     [string]$Name = "shot.png", [string]$GameArgs = "", [int]$Peer = 0, [switch]$Steam, [string]$Screen = ""
 )
 $ErrorActionPreference = "Stop"
+$Out = [IO.Path]::GetFullPath($Out)
+$TestHome = [IO.Path]::GetFullPath($TestHome)
 $test = "$TestHome\test"
 $pidFile = "$TestHome\test.pid"
 function Get-Test { if (Test-Path $pidFile) { Get-Process -Id (Get-Content $pidFile) -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$TestHome\*" } } }
