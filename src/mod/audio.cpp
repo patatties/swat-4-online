@@ -134,7 +134,21 @@ HRESULT STDMETHODCALLTYPE hkDsCaptureInit(IUnknown* self, const GUID* device) {
     return hr;
 }
 
-void HookInitialize(IUnknown* object, REFIID iid, size_t slot, void* detour, InitFn* original) {
+// The game's sound library hands DirectSound the window before there is one (0). DirectSound then refuses
+// (E_INVALIDARG), and the game falls back to waveOut, which goes silent after a few blocks. The desktop window
+// is a valid owner for that.
+using CoopFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, HWND, DWORD);
+CoopFn oDsCoop;
+HRESULT STDMETHODCALLTYPE hkDsCoop(IUnknown* self, HWND window, DWORD level) {
+    const bool none = !window || !IsWindow(window);
+    const HRESULT hr = oDsCoop(self, none ? GetDesktopWindow() : window, level);
+    Note(std::string("DirectSound venster ") + (none ? "ontbrak, bureaublad gebruikt" : "ok") +
+         (FAILED(hr) ? ", fout " + std::to_string(hr) : ""));
+    return hr;
+}
+
+template <typename Fn>
+void HookSlot(IUnknown* object, REFIID iid, size_t slot, void* detour, Fn* original) {
     IUnknown* itf = nullptr;
     if (!object || FAILED(object->QueryInterface(iid, reinterpret_cast<void**>(&itf)))) return;
     void* target = (*reinterpret_cast<void***>(itf))[slot];
@@ -157,11 +171,12 @@ void Created(REFCLSID clsid, IUnknown* object) {
     } else if (!oDsInit && (IsEqualCLSID(clsid, CLSID_DirectSound) || IsEqualCLSID(clsid, CLSID_DirectSound8))) {
         // IUnknown (3), CreateSoundBuffer, GetCaps, DuplicateSoundBuffer, SetCooperativeLevel, Compact,
         // GetSpeakerConfig, SetSpeakerConfig, Initialize
-        HookInitialize(object, IID_IDirectSound, 10, reinterpret_cast<void*>(&hkDsInit), &oDsInit);
+        HookSlot(object, IID_IDirectSound, 6, reinterpret_cast<void*>(&hkDsCoop), &oDsCoop);
+        HookSlot(object, IID_IDirectSound, 10, reinterpret_cast<void*>(&hkDsInit), &oDsInit);
     } else if (!oDsCaptureInit &&
                (IsEqualCLSID(clsid, CLSID_DirectSoundCapture) || IsEqualCLSID(clsid, CLSID_DirectSoundCapture8))) {
         // IUnknown (3), CreateCaptureBuffer, GetCaps, Initialize
-        HookInitialize(object, IID_IDirectSoundCapture, 5, reinterpret_cast<void*>(&hkDsCaptureInit),
+        HookSlot(object, IID_IDirectSoundCapture, 5, reinterpret_cast<void*>(&hkDsCaptureInit),
                        &oDsCaptureInit);
     }
 }
