@@ -32,9 +32,10 @@ target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi
 
 # The mod: loaded into the game by the launcher before the game's own code runs.
 add_library(mod SHARED src/mod/dllmain.cpp src/mod/vfs.cpp src/mod/registry.cpp src/mod/testmode.cpp
-            src/mod/net.cpp src/mod/steam.cpp src/mod/d3d.cpp src/mod/engine.cpp src/mod/display.cpp src/mod/borderless.cpp)
+            src/mod/net.cpp src/mod/steam.cpp src/mod/d3d.cpp src/mod/engine.cpp src/mod/display.cpp src/mod/borderless.cpp
+            src/mod/audio.cpp)
 set_target_properties(mod PROPERTIES OUTPUT_NAME "swat4online" PREFIX "")
-target_link_libraries(mod PRIVATE common minhook d3d9 ws2_32 gdi32 shell32 shlwapi advapi32 user32 ole32 uuid dxguid)
+target_link_libraries(mod PRIVATE common minhook d3d9 ws2_32 gdi32 shell32 shlwapi advapi32 user32 ole32 uuid dxguid winmm)
 
 add_executable(probe EXCLUDE_FROM_ALL tests/probe.cpp)
 target_link_libraries(probe PRIVATE advapi32)

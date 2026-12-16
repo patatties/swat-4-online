@@ -61,6 +61,10 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 - De framerate volgt de verversingssnelheid van je scherm, ook online. Zet `fps_limit` in `Documenten\My Games\SWAT 4\swat4online.ini` op een getal voor een andere limiet, of op `-1` voor het oude gedrag.
 - Het spel mag 4 GB geheugen gebruiken in plaats van 2 GB.
 
+### Geluid
+
+- Geluid en microfoon gaan altijd via de standaardapparaten van Windows (Instellingen, Geluid), nooit via de communicatieapparaten. Een Bluetooth-headset schakelt daardoor alleen naar de belmodus (hands-free) als hij ook je standaardmicrofoon is.
+
 ### Logs en feedback
 
 - F8 in het hoofdmenu, of `"SWAT 4.exe" --feedback`, opent een formulier. Het zet een ingevuld issue op GitHub klaar in de browser; de speler verstuurt het zelf. Er zit dus geen GitHub-sleutel in de exe.
