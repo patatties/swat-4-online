@@ -29,6 +29,8 @@ de rechthebbenden.
 
 Nodig: Visual Studio Build Tools 2022 met C++.
 
+De launcher-exe krijgt via `src/launcher/launcher.rc` de versie-info (FileVersion/ProductVersion) die bij `VERSION` hoort; verhoog je `VERSION`, werk dan ook de getallen en strings in `launcher.rc` bij.
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
