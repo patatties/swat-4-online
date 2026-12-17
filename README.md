@@ -91,6 +91,8 @@ powershell -ExecutionPolicy Bypass -File tools\test.ps1 stop
 
 ## Release maken
 
+Release notes are always in English and start with what changed for the player under `New`, `Changed` and `Fixed`, one short line per change. Build details come after that or in this README. TwoFly shows them as plain text under What's new.
+
 1. Verhoog `VERSION` en draai `tools\release.ps1`. De bestanden komen in `..\work\release\<versie>` (C:\DEV\GamesDev\swat-4\work).
 2. Test de update zonder te publiceren: zet `SWAT4ONLINE_UPDATEDIR` op die map en start een oudere versie.
 3. Publiceer de drie bestanden als assets van `v<versie>`. Zet er nooit spelbestanden, de ingepakte exe of de `.bin` bij.
