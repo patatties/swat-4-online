@@ -203,10 +203,11 @@ int AppendToDat(const std::wstring& datPath, const std::vector<std::pair<std::st
 
 namespace {
 
-// The launcher padded with zeros to the fixed head size. Empty when it does not fit.
+// The launcher padded with zeros to the fixed head size. Empty when it is not a valid
+// 32-bit PE or does not fit.
 std::string PaddedHead(const std::wstring& launcherExe) {
     std::string head = util::ReadTextFile(launcherExe);
-    if (head.size() < 2 || head.compare(0, 2, "MZ") != 0 || head.size() > dat::kHeadSize) return {};
+    if (head.size() > dat::kHeadSize || !IsPe32(head)) return {};
     head.resize(static_cast<size_t>(dat::kHeadSize), '\0');
     return head;
 }
@@ -275,5 +276,168 @@ int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe) 
     const bool ok = WriteFile(out, head.data(), static_cast<DWORD>(head.size()), &n, nullptr) && n == head.size();
     FlushFileBuffers(out);
     CloseHandle(out);
+    return ok ? 0 : 5;
+}
+
+bool IsPe32(const std::string& b) {
+    if (b.size() < sizeof(IMAGE_DOS_HEADER)) return false;
+    IMAGE_DOS_HEADER dos{};
+    std::memcpy(&dos, b.data(), sizeof(dos));
+    if (dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER))) return false;
+    const uint64_t ntAt = static_cast<uint64_t>(dos.e_lfanew);
+    if (ntAt + sizeof(IMAGE_NT_HEADERS32) > b.size()) return false;
+    IMAGE_NT_HEADERS32 nt{};
+    std::memcpy(&nt, b.data() + ntAt, sizeof(nt));
+    if (nt.Signature != IMAGE_NT_SIGNATURE) return false;
+    if (nt.FileHeader.Machine != IMAGE_FILE_MACHINE_I386) return false;  // SWAT 4 is 32-bit
+    if (nt.FileHeader.NumberOfSections == 0 || nt.FileHeader.NumberOfSections > 96) return false;
+    if (nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) return false;
+    if (nt.OptionalHeader.SizeOfImage == 0 || nt.OptionalHeader.SizeOfHeaders < sizeof(IMAGE_DOS_HEADER)) return false;
+    if (nt.OptionalHeader.SizeOfHeaders > b.size()) return false;
+    const uint64_t sectionsAt =
+        ntAt + 4 + nt.FileHeader.SizeOfOptionalHeader + static_cast<uint64_t>(nt.FileHeader.NumberOfSections) * sizeof(IMAGE_SECTION_HEADER);
+    return sectionsAt <= b.size();
+}
+
+int CompactDat(const std::wstring& datPath) {
+    dat::Index index;
+    if (!index.Load(datPath, nullptr)) return 1;
+    std::vector<dat::Entry> entries = index.Entries();
+    if (entries.empty()) return 0;
+
+    HANDLE h = CreateFileW(datPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 2;
+
+    // A single exe keeps its launcher in the first kHeadSize bytes; a plain .bin starts at 0.
+    char magic[2] = {};
+    DWORD got = 0;
+    uint64_t base = 0;
+    if (ReadFile(h, magic, 2, &got, nullptr) && got == 2 && magic[0] == 'M' && magic[1] == 'Z') base = dat::kHeadSize;
+
+    std::sort(entries.begin(), entries.end(),
+              [](const dat::Entry& a, const dat::Entry& b) { return a.offset < b.offset; });
+    const auto align = [](uint64_t v) { return (v + dat::kAlign - 1) & ~(dat::kAlign - 1); };
+    const auto readAt = [&](uint64_t off, char* dst, DWORD len) {
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(off);
+        ov.OffsetHigh = static_cast<DWORD>(off >> 32);
+        DWORD n = 0;
+        return ReadFile(h, dst, len, &n, &ov) && n == len;
+    };
+    const auto writeAt = [&](uint64_t off, const char* src, DWORD len) {
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(off);
+        ov.OffsetHigh = static_cast<DWORD>(off >> 32);
+        DWORD n = 0;
+        return WriteFile(h, src, len, &n, &ov) && n == len;
+    };
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].offset < base) { CloseHandle(h); return 3; }
+        if (i > 0 && entries[i].offset < entries[i - 1].offset + entries[i - 1].size) { CloseHandle(h); return 3; }
+    }
+
+    // Find the largest run of blocks that already lie tightly packed behind each other. That
+    // is the game data of a single exe; it stays where it is and is never copied. Only the
+    // other blocks (the mod files a release replaced) are moved. The run with the most files
+    // wins: a single new mod block is large, but it is not the game data.
+    size_t bestA = 0, bestB = 0, bestCount = 0;
+    uint64_t bestBytes = 0;
+    for (size_t i = 0; i < entries.size();) {
+        size_t j = i;
+        uint64_t bytes = entries[i].size;
+        while (j + 1 < entries.size() && entries[j + 1].offset == align(entries[j].offset + entries[j].size)) {
+            ++j;
+            bytes += entries[j].size;
+        }
+        const size_t count = j - i + 1;
+        if (count > bestCount || (count == bestCount && bytes > bestBytes)) {
+            bestCount = count;
+            bestBytes = bytes;
+            bestA = i;
+            bestB = j;
+        }
+        i = j + 1;
+    }
+    const uint64_t runStart = entries[bestA].offset;
+    const uint64_t runEnd = entries[bestB].offset + entries[bestB].size;
+
+    struct Move {
+        size_t index;
+        std::string data;
+    };
+    std::vector<Move> moves;
+    uint64_t moveBytes = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i >= bestA && i <= bestB) continue;
+        const dat::Entry& e = entries[i];
+        if (e.size > 64ull * 1024 * 1024 || moveBytes + e.size > 256ull * 1024 * 1024) {
+            CloseHandle(h);  // too much to move in memory: leave the file as it is
+            return 6;
+        }
+        Move m;
+        m.index = i;
+        m.data.resize(static_cast<size_t>(e.size));
+        if (!m.data.empty() && !readAt(e.offset, m.data.data(), static_cast<DWORD>(e.size))) {
+            CloseHandle(h);
+            return 5;
+        }
+        moveBytes += e.size;
+        moves.push_back(std::move(m));
+    }
+
+    // Movable blocks go into the hole in front of the game data when they fit, otherwise
+    // directly behind it. Nothing else is left over.
+    const auto pickTarget = [&](const dat::Entry& e, uint64_t& holeCursor, bool& inHole) {
+        const uint64_t t = align(holeCursor);
+        inHole = t <= runStart && e.size <= runStart - t;
+        return inHole ? t : 0;
+    };
+    uint64_t holeCursor = base;
+    uint64_t tailCursor = align(runEnd);
+    uint64_t maxEnd = runEnd;
+    // Smallest blocks first gets the most out of a hole that is a little too small.
+    std::vector<size_t> order(moves.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&](size_t a, size_t b) { return entries[moves[a].index].size < entries[moves[b].index].size; });
+    std::vector<uint64_t> targets(moves.size(), 0);
+    for (size_t k : order) {
+        const dat::Entry& e = entries[moves[k].index];
+        bool inHole = false;
+        uint64_t t = pickTarget(e, holeCursor, inHole);
+        if (inHole) {
+            holeCursor = t + e.size;
+            targets[k] = t;
+        } else {
+            targets[k] = align(tailCursor);
+            tailCursor = targets[k] + e.size;
+        }
+        if (targets[k] + e.size > maxEnd) maxEnd = targets[k] + e.size;
+    }
+
+    bool ok = true;
+    for (size_t k = 0; k < moves.size() && ok; ++k) {
+        const dat::Entry& e = entries[moves[k].index];
+        const uint64_t t = targets[k];
+        if (t == e.offset) continue;
+        ok = moves[k].data.empty() || writeAt(t, moves[k].data.data(), static_cast<DWORD>(moves[k].data.size()));
+    }
+    if (ok) {
+        for (size_t k = 0; k < moves.size(); ++k) entries[moves[k].index].offset = targets[k];
+        std::sort(entries.begin(), entries.end(),
+                  [](const dat::Entry& a, const dat::Entry& b) { return a.path < b.path; });
+        const uint64_t indexOffset = align(maxEnd);
+        const std::vector<uint8_t> idx = dat::Index::Serialise(entries, indexOffset);
+        ok = writeAt(indexOffset, reinterpret_cast<const char*>(idx.data()), static_cast<DWORD>(idx.size()));
+        if (ok) {
+            LARGE_INTEGER end{};
+            end.QuadPart = static_cast<LONGLONG>(indexOffset + idx.size());
+            ok = SetFilePointerEx(h, end, nullptr, FILE_BEGIN) != 0;
+            if (ok) ok = FlushFileBuffers(h) != 0;
+            if (ok) ok = SetEndOfFile(h) != 0;
+        }
+    }
+    CloseHandle(h);
     return ok ? 0 : 5;
 }

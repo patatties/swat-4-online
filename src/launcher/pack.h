@@ -16,3 +16,11 @@ int BuildSingle(const std::wstring& launcherExe, const std::wstring& datPath, co
 
 // Replaces the launcher at the start of a single exe. The exe must not be running.
 int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe);
+
+// True when the bytes are a complete, 32-bit (x86) Windows PE image.
+bool IsPe32(const std::string& bytes);
+
+// Moves the live blocks of a .dat or single exe together and writes a fresh index, so
+// data blocks and indexes that updates replaced do not stay behind in the file.
+// Blocks that are already in place are not copied. The file must not be running. 0 = ok.
+int CompactDat(const std::wstring& datPath);

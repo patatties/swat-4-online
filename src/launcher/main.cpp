@@ -125,12 +125,29 @@ void AllowMoreMemory(const std::wstring& exe) {
     CloseHandle(f);
 }
 
+bool CopyFileAtomic(const std::wstring& src, const std::wstring& target) {
+    util::CreateDirs(util::Parent(target));
+    const std::wstring tmp = target + L".new";
+    if (!CopyFileW(src.c_str(), tmp.c_str(), FALSE)) return false;
+    return MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
 // Writes executables, DLLs and small files to MyGames\cache, only when they changed.
+// A newer update that could not be written to the exe folder sits in cache\fallback and
+// takes precedence over the old files inside the exe.
 bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::wstring& cacheDir) {
     util::CreateDirs(cacheDir);
     const std::wstring stampPath = cacheDir + L"\\.swat4online-cache";
     std::string oldStamp = util::ReadTextFile(stampPath);
     std::string newStamp;
+
+    update::FallbackPlan fallback;
+    const bool fallbackActive = update::ReadFallbackPlan(util::Parent(cacheDir), &fallback) && fallback.ok &&
+                                (EnvOn(L"SWAT4ONLINE_FALLBACK") ||
+                                 update::OlderThan(SWAT4ONLINE_VERSION, fallback.version));
+    if (fallbackActive)
+        util::Log(L"launcher", "mod uit cache-fallback " + fallback.version + " (" + std::to_string(fallback.files.size()) +
+                                   " bestanden)");
 
     HANDLE datFile = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -138,13 +155,30 @@ bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::
     bool ok = true;
     for (const dat::Entry& e : index.Entries()) {
         if (StaysVirtual(e.path)) continue;
-        char line[64];
-        std::snprintf(line, sizeof(line), "|%llu|%llu\n", static_cast<unsigned long long>(e.offset),
-                      static_cast<unsigned long long>(e.size));
-        std::string key = e.path + line;
+        const update::FallbackFile* over = nullptr;
+        if (fallbackActive)
+            for (const update::FallbackFile& f : fallback.files)
+                if (f.path == e.path) { over = &f; break; }
+        std::string key;
+        if (over) {
+            key = e.path + "|fb|" + over->sha256 + "|" + over->name + "\n";
+        } else {
+            char line[64];
+            std::snprintf(line, sizeof(line), "|%llu|%llu\n", static_cast<unsigned long long>(e.offset),
+                          static_cast<unsigned long long>(e.size));
+            key = e.path + line;
+        }
         newStamp += key;
         std::wstring target = CacheTarget(cacheDir, e.path);
         if (oldStamp.find(key) != std::string::npos && util::FileExists(target)) continue;
+        if (over) {
+            const std::wstring src = update::FallbackDir(util::Parent(cacheDir)) + L"\\" + util::Widen(over->name);
+            if (!CopyFileAtomic(src, target)) {
+                util::Log(L"launcher", "kan fallback niet plaatsen: " + e.path);
+                ok = false;
+            }
+            continue;
+        }
         if (!ExtractEntry(datFile, e, target)) {
             util::Log(L"launcher", "kan niet uitpakken: " + e.path);
             ok = false;
@@ -170,16 +204,38 @@ std::wstring SiblingBin() {
     return exePath.substr(0, exePath.find_last_of(L'.')) + L".bin";
 }
 
-// One exe without .bin: the game sits behind the launcher in this exe.
+// The data file: this exe itself when the game sits behind the launcher, otherwise the
+// sibling .bin. A launcher started from the read-only cache fallback is pointed at the
+// original exe or .bin with SWAT4ONLINE_DAT.
+std::wstring DatPath() {
+    wchar_t v[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"SWAT4ONLINE_DAT", v, MAX_PATH);
+    if (n > 0 && n < MAX_PATH && v[0]) return v;
+    const std::wstring self = util::ModulePath(nullptr);
+    dat::Index index;
+    if (index.Load(self, nullptr)) return self;  // one exe without .bin
+    return SiblingBin();
+}
+
+// One exe without .bin: the game sits behind the launcher in this exe. A launcher running
+// from the read-only cache fallback gets this from the launcher that started it.
 bool IsSingle() {
     static const bool single = [] {
+        wchar_t v[8] = {};
+        if (GetEnvironmentVariableW(L"SWAT4ONLINE_SINGLE", v, 8)) return v[0] == L'1';
+        const std::wstring dat = DatPath();
+        if (_wcsicmp(dat.c_str(), util::ModulePath(nullptr).c_str()) != 0) {
+            // Started from the cache fallback: the original data file is the single exe
+            // itself, or the .bin next to the launcher.
+            return dat.size() >= 4 && _wcsicmp(dat.c_str() + dat.size() - 4, L".exe") == 0;
+        }
         dat::Index index;
-        return index.Load(util::ModulePath(nullptr), nullptr);
+        return index.Load(dat, nullptr);
     }();
     return single;
 }
 
-std::wstring BinPath() { return IsSingle() ? util::ModulePath(nullptr) : SiblingBin(); }
+std::wstring BinPath() { return DatPath(); }
 
 // Takes one file out of the .bin.
 bool ExtractOne(const std::wstring& bin, const char* path, const std::wstring& target) {
@@ -199,13 +255,14 @@ bool ExtractOne(const std::wstring& bin, const char* path, const std::wstring& t
 bool RunUpdates() {
     if (EnvOn(L"SWAT4ONLINE_NOUPDATE")) return true;
     const std::wstring myGames = util::MyGamesDir();
+    update::CleanupStaging(myGames);
     update::Manifest m;
     if (!update::FetchManifest(&m)) return true;
     if (update::OlderThan(m.version, SWAT4ONLINE_VERSION)) return true;
     if (IsSingle()) {
         const std::wstring stage = myGames + L"\\update", icon = stage + L"\\icon.exe";
-        util::CreateDirs(stage);
-        if (update::OlderThan(SWAT4ONLINE_VERSION, m.launcher.version)) ExtractOne(BinPath(), kSwat4.exe, icon);
+        // StageSingle makes the staging folder and fetches the icon only when there is
+        // something to download, so an up-to-date start leaves nothing behind.
         return update::StageSingle(m, stage, icon, SWAT4ONLINE_VERSION) != update::SelfResult::Restarting;
     }
     const std::wstring icon = myGames + L"\\cache\\Content\\System\\Swat4.exe";
@@ -332,6 +389,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const std::wstring target = args[1];
         const int rc = update::ApplySingle(target, std::wcstoul(args[2].c_str(), nullptr, 10),
                                            util::ModuleDir(nullptr));
+        // Step aside: a running exe cannot delete itself, the restarted launcher removes this
+        // copy from the staging folder.
+        const std::wstring self = util::ModulePath(nullptr);
+        const std::wstring retired = util::Parent(self) + L"\\launcher.old";
+        DeleteFileW(retired.c_str());
+        MoveFileExW(self.c_str(), retired.c_str(), MOVEFILE_REPLACE_EXISTING);
+        // Do not keep the staging folder busy as our working directory: the restarted
+        // launcher removes it.
+        SetCurrentDirectoryW(util::Parent(target).c_str());
         // Start the exe again with the arguments it had (args[3] is its own name).
         SetEnvironmentVariableW(L"SWAT4ONLINE_SELFUPDATED", L"1");
         std::wstring cmd = QuoteArg(target);
@@ -373,8 +439,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    util::Log(L"launcher", std::string("start, versie ") + SWAT4ONLINE_VERSION);
+    {
+        std::string argLog;
+        for (const std::wstring& a : args) argLog += (argLog.empty() ? "" : " ") + util::Narrow(a);
+        util::Log(L"launcher", std::string("start, versie ") + SWAT4ONLINE_VERSION +
+                                   (argLog.empty() ? "" : ", args: " + argLog));
+    }
     update::CleanupOldLauncher();
+    const std::wstring myGames = util::MyGamesDir();
+    // The exe folder was read-only: a newer launcher and mod may wait in the cache.
+    if (update::CheckFallback(myGames, SWAT4ONLINE_VERSION, args, DatPath(), IsSingle())) return 0;
     if (!RunUpdates()) return 0;
 
     const Game& game = first == L"--original" ? kSwat4 : kTss;
