@@ -80,3 +80,13 @@ De basisregels staan in `C:\DEV\GamesDev\AGENTS.md`; die gaan voor. Deze kopie g
   deze repo of in publieke GitHub-releases gezet. Publieke releases bevatten alleen onze eigen bestanden.
 - **Eén spel:** de exe start alleen The Stetchkov Syndicate, zonder keuze. Dat spel bevat SWAT 4 (Peter, 2026-12-12). TwoFly stuurt `--swat4` en `--tss`; allebei starten ze dat spel. Alleen `--original` start het basisspel.
 - **Steam:** SWAT 4 is niet Steam-native; gebruik Spacewar (AppID 480) voor lobby's en de lobby-browser.
+
+## Elke wijziging: doel, toets en bewijs
+
+Geldt voor elke wijziging aan deze game, groot of klein (volledige uitleg: `C:\DEV\GamesDev\AGENTS.md` 8b). Leg vóór je begint vast in de opdracht aan de sub-agent en in `work\notes\<onderwerp>.md` of de commit/PR-beschrijving, en voer het na de wijziging uit:
+
+1. **Doel** — welk waarneembaar resultaat moet er voor de gebruiker of speler aantoonbaar beter worden (gedrag en beleving, niet "iets verbeteren"), en aan welk doel van deze sessie en van het spel draagt het bij? Benoem ook de maatstaf die verbetert, welk bestaand gedrag niet mag veranderen en wat buiten scope blijft. Voeg niets toe dat de gebruiker niet vroeg en dat niet aantoonbaar bijdraagt: een extra optie, knop of scherm maakt het spel meestal slechter.
+2. **Toets** — de concrete check(s) met verwachte uitkomst (meting, logregel, screenshot, testcommando, exe-/repack-test, self-update-proef of echte klikreeks op de build), plus de regressietoets voor de kern die geraakt kan worden (opstarten, hoofdmenu, host/join, saves, updaten, bestaande tests). "Werkt" of "ziet er goed uit" zonder waarneming is geen toets.
+3. **Bewijs** — voer de toets uit op het echte product (niet alleen een unittest of mock), leg de uitkomst vast (voor/na, commando's, logs, screenshots) en beoordeel eerlijk of het spel of de UI er niet slechter van wordt. Mislukt de toets of wordt het drukker, trager of onnodig ingewikkelder: niet shipen — terugdraaien of opnieuw ontwerpen, en eerlijk melden.
+
+**Klaar = doel vastgelegd + toets uitgevoerd + bewijs geleverd.** Zonder die drie is een wijziging niet af, ook niet als hij compileert en de tests groen zijn.
