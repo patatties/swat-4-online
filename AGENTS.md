@@ -90,3 +90,12 @@ Geldt voor elke wijziging aan deze game, groot of klein (volledige uitleg: `C:\D
 3. **Bewijs** — voer de toets uit op het echte product (niet alleen een unittest of mock), leg de uitkomst vast (voor/na, commando's, logs, screenshots) en beoordeel eerlijk of het spel of de UI er niet slechter van wordt. Mislukt de toets of wordt het drukker, trager of onnodig ingewikkelder: niet shipen — terugdraaien of opnieuw ontwerpen, en eerlijk melden.
 
 **Klaar = doel vastgelegd + toets uitgevoerd + bewijs geleverd.** Zonder die drie is een wijziging niet af, ook niet als hij compileert en de tests groen zijn.
+
+## Prestaties: hoge fps, geen haperingen, weinig vertraging
+
+Kerneis voor elke game, op Windows én op de Mac (volledige eis, grenzen en meetwijze: `C:\DEV\GamesDev\AGENTS.md` 5.5).
+
+- Beeldbudget = 1000 / Hz van het scherm. p99 van de frametijd blijft daarbinnen; na het laden geen enkele frame boven 50 ms; hooguit 1 beeld in de wachtrij.
+- Nooit trager dan het origineel of de vorige release. Raakt een wijziging beeld, invoer, geluid, laden, hooks of runtime, meet dan vóór en na op dezelfde vaste route: 1% low, p95, p99 en langste frame, niet alleen de gemiddelde fps.
+- De mod kiest zelf de goede instellingen; de speler hoeft niets in te stellen. Meet eerst de oorzaak, repareer dan pas.
+- Leg de uitkomst vast in `work\notes\prestaties.md` van deze game.
