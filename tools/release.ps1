@@ -1,13 +1,16 @@
 ﻿# Zet de bestanden van een release klaar in ..\work\release\<versie> (of -Out). Publiceert niets.
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-Out <map>]
 # Alleen eigen bestanden: nooit spelbestanden, nooit de ingepakte exe of .bin.
-param([string]$Out)
+param([string]$Out, [string]$SignTool = "C:\DEV\GamesDev\twofly\tools\sign.ps1")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $work = "$(Split-Path -Parent $root)\work"
 $version = (Get-Content "$root\VERSION" -TotalCount 1).Trim()
 & "$PSScriptRoot\build.ps1"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# Our own program is signed before anything is packed or hashed: every byte written to it later breaks the signature.
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $SignTool "$work\build\Release\swat4online.dll"
+if ($LASTEXITCODE) { throw "signing failed or is not set up (exit $LASTEXITCODE): no release without signatures" }
 if (-not $Out) { $Out = "$work\release\$version" }
 $out = $Out
 if (Test-Path $out) { Remove-Item -Recurse -Force $out -Confirm:$false }
