@@ -31,8 +31,8 @@ struct Manifest {
     std::string feedbackUrl;
 };
 
-// Reads mod-manifest.txt of the latest GitHub release. Every network step times out after a
-// few seconds; false means offline or no release.
+// Reads mod-manifest.txt of the latest release: the signed update list first, GitHub second (updatelist.h).
+// Silent or slow servers get about 10 seconds in all; false means offline or no release.
 bool FetchManifest(Manifest* m);
 
 enum class SelfResult { NotNeeded, Restarting, Failed };

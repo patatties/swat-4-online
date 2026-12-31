@@ -98,6 +98,7 @@ Release notes are always in English and start with what changed for the player u
 1. Verhoog `VERSION` en draai `tools\release.ps1`. De bestanden komen in `..\work\release\<versie>` (C:\DEV\GamesDev\swat-4\work).
 2. Test de update zonder te publiceren: zet `SWAT4ONLINE_UPDATEDIR` op die map en start een oudere versie.
 3. Publiceer de drie bestanden als assets van `v<versie>`. Zet er nooit spelbestanden, de ingepakte exe of de `.bin` bij.
+4. Staat de release op GitHub, zet hem dan (nooit ervoor) ook op de ondertekende updatelijst: `python C:\DEV\GamesDev\_tools\r2\updates.py publish swat-4-online`. Het spel vraagt eerst die lijst en dan GitHub. Test: `tests\update-list-test.py`.
 
 ## Stand van zaken (2026-12-12)
 

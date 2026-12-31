@@ -250,7 +250,7 @@ bool ExtractOne(const std::wstring& bin, const char* path, const std::wstring& t
     return ok;
 }
 
-// Checks GitHub: first the launcher itself, then the mod files in the .bin.
+// Checks for a release: first the launcher itself, then the mod files in the .bin.
 // Returns false when a new launcher has been started and this one must exit.
 bool RunUpdates() {
     if (EnvOn(L"SWAT4ONLINE_NOUPDATE")) return true;

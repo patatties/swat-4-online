@@ -1,4 +1,4 @@
-// Incremental mod and launcher updates from the GitHub releases of patatties/swat-4-online.
+// Incremental mod and launcher updates from the releases of patatties/swat-4-online: our signed update list first, GitHub second.
 //
 // Each release carries "mod-manifest.txt", "checksums.txt" plus the mod files as assets.
 // Only mod files are ever published; game files never leave the user's own .dat.
@@ -18,7 +18,6 @@
 
 #include <windows.h>
 #include <bcrypt.h>
-#include <winhttp.h>
 
 #include <algorithm>
 #include <cctype>
@@ -32,61 +31,53 @@
 #include "../common/util.h"
 #include "brand.h"
 #include "pack.h"
+#include "updatelist.h"
 
 namespace update {
 namespace {
 
-const wchar_t kHost[] = L"github.com";
-const wchar_t kManifestPath[] = L"/patatties/swat-4-online/releases/latest/download/mod-manifest.txt";
-const wchar_t kChecksumsPath[] = L"/patatties/swat-4-online/releases/latest/download/checksums.txt";
-const wchar_t kAssetPrefix[] = L"/patatties/swat-4-online/releases/latest/download/";
-constexpr DWORD kTimeoutMs = 3000;
+// Where GitHub is asked: the newest release, without the API. For tests SWAT4ONLINE_UPDATE_URL, a server on this PC.
+std::string GitHub() {
+    const std::string test = updatelist::Env(L"SWAT4ONLINE_UPDATE_URL");
+    return updatelist::Local(test) ? test : "https://github.com/patatties/swat-4-online/releases/latest/download/";
+}
 
-bool HttpGet(const std::wstring& path, std::string* body, size_t maxBytes) {
+void Say(const char* fmt, ...) {
+    char line[600];
+    va_list v;
+    va_start(v, fmt);
+    vsnprintf(line, sizeof line, fmt, v);
+    va_end(v);
+    util::Log(L"update", line);
+}
+
+// The address of the files of the newest release when the signed update list gives it, else empty: then GitHub is asked.
+std::string g_files;
+
+// One file of the newest release: from next to the list, else from GitHub (updatelist.h).
+bool Fetch(const std::string& name, std::string* body, size_t maxBytes) {
     // For tests: a local folder with the assets of a release that is not published yet.
     wchar_t dir[MAX_PATH];
     const DWORD dirLen = GetEnvironmentVariableW(L"SWAT4ONLINE_UPDATEDIR", dir, MAX_PATH);
     if (dirLen > 0 && dirLen < MAX_PATH) {
-        *body = util::ReadTextFile(std::wstring(dir) + L"\\" + path.substr(path.find_last_of(L'/') + 1));
+        *body = util::ReadTextFile(std::wstring(dir) + L"\\" + util::Widen(name));
         return !body->empty() && body->size() <= maxBytes;
     }
-    HINTERNET session = WinHttpOpen(L"swat4-online-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        session = WinHttpOpen(L"swat4-online-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                              WINHTTP_NO_PROXY_BYPASS, 0);
-        if (!session) return false;
-    }
-    WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs * 10);
-    bool ok = false;
-    HINTERNET conn = WinHttpConnect(session, kHost, INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                              WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-                         : nullptr;
-    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
-        DWORD status = 0, len = sizeof(status);
-        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                            &status, &len, WINHTTP_NO_HEADER_INDEX);
-        if (status == 200) {
-            ok = true;
-            for (;;) {
-                DWORD avail = 0;
-                if (!WinHttpQueryDataAvailable(req, &avail)) { ok = false; break; }
-                if (avail == 0) break;
-                size_t old = body->size();
-                if (old + avail > maxBytes) { ok = false; break; }
-                body->resize(old + avail);
-                DWORD got = 0;
-                if (!WinHttpReadData(req, body->data() + old, avail, &got)) { ok = false; break; }
-                body->resize(old + got);
-            }
-        }
-    }
-    if (req) WinHttpCloseHandle(req);
-    if (conn) WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
-    return ok;
+    const std::string& at = g_files.empty() ? GitHub() : g_files;
+    return updatelist::Get(util::Widen(at + name), maxBytes, updatelist::Getter(), Say, *body);
+}
+
+// Asks the list, once per start. A list that was not compared with GitHub for a day: GitHub's version is looked at too.
+void FindRelease() {
+    updatelist::Again();
+    g_files = updatelist::NewestFiles(util::MyGamesDir() + L"\\cache", updatelist::Getter(), Say, [] {
+        std::string text, word;
+        if (!updatelist::Getter()(util::Widen(GitHub() + "mod-manifest.txt"), 64 * 1024, text)) return std::string();
+        std::istringstream in(text);
+        while (in >> word)
+            if (word == "version" && in >> word) return word;
+        return std::string();
+    });
 }
 
 std::string Sha256Hex(const void* data, size_t size) {
@@ -490,12 +481,13 @@ bool CheckFallback(const std::wstring& myGames, const std::string& currentVersio
 
 bool FetchManifest(Manifest* m) {
     std::string text;
-    if (!HttpGet(kManifestPath, &text, 64 * 1024)) {
+    FindRelease();
+    if (!Fetch("mod-manifest.txt", &text, 64 * 1024)) {
         util::Log(L"update", "geen update-informatie (offline of geen release)");
         return false;
     }
     std::string sumsText;
-    if (!HttpGet(kChecksumsPath, &sumsText, 64 * 1024)) {
+    if (!Fetch("checksums.txt", &sumsText, 64 * 1024)) {
         util::Log(L"update", "checksums.txt niet gevonden, update overgeslagen");
         return false;
     }
@@ -575,7 +567,7 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
     const std::wstring exe = util::ModulePath(nullptr);
     const std::wstring fresh = exe + L".new", old = exe + L".old";
     std::string body;
-    if (!HttpGet(kAssetPrefix + util::Widen(m.launcher.asset), &body, 64 * 1024 * 1024) ||
+    if (!Fetch(m.launcher.asset, &body, 64 * 1024 * 1024) ||
         body.size() != m.launcher.size || Sha256Hex(body.data(), body.size()) != LowerHex(m.launcher.sha256)) {
         util::Log(L"update", "launcher-download mislukt of hash klopt niet, launcher niet bijgewerkt");
         return SelfResult::Failed;
@@ -646,7 +638,7 @@ std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::
         const dat::Entry* e = index.Find(f.path);
         if (e && e->size == f.size && DatEntryHash(datPath, *e) == f.sha256) continue;
         std::string body;
-        if (!HttpGet(kAssetPrefix + util::Widen(f.asset), &body, 64 * 1024 * 1024) || body.size() != f.size ||
+        if (!Fetch(f.asset, &body, 64 * 1024 * 1024) || body.size() != f.size ||
             Sha256Hex(body.data(), body.size()) != f.sha256) {
             util::Log(L"update", "download mislukt of hash klopt niet: " + f.asset + ", update overgeslagen");
             CleanStage(staging);
@@ -709,7 +701,7 @@ SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir, const st
     const auto download = [&](const std::string& asset, const std::string& sha, uint64_t size, const std::wstring& to,
                               bool launcher) {
         std::string body;
-        if (!HttpGet(kAssetPrefix + util::Widen(asset), &body, 64 * 1024 * 1024) || body.size() != size ||
+        if (!Fetch(asset, &body, 64 * 1024 * 1024) || body.size() != size ||
             Sha256Hex(body.data(), body.size()) != LowerHex(sha)) {
             util::Log(L"update", "download mislukt of hash klopt niet: " + asset + ", update overgeslagen");
             return false;
