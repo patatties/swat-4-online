@@ -81,6 +81,8 @@ struct FallbackPlan {
 
 std::wstring FallbackDir(const std::wstring& myGames);
 
+bool PairedFallback(const std::wstring& home, const std::string& body);
+
 // Reads cache\fallback\plan.txt, if there is one.
 bool ReadFallbackPlan(const std::wstring& myGames, FallbackPlan* plan);
 
@@ -93,4 +95,3 @@ bool CheckFallback(const std::wstring& myGames, const std::string& currentVersio
 void CleanupStaging(const std::wstring& myGames);
 
 }  // namespace update
-

@@ -1,5 +1,6 @@
 """Windows, inside the isolated test runner (one case per invocation):
 python party-cache.py <launcher> <current DLL> <older DLL> original|tss host|join repair|locked|fallback|redirect
+For offline transfers add --parent <old split launcher> and use valid|tamper|digest|version|pinned|badpath.
 Use a disposable installation and a project work directory as TEMP. Never touches the installed profile.
 """
 import _winapi
@@ -18,7 +19,7 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
-def launch(cmd, env):
+def launch(cmd, env, started=None):
     # Own only this launcher and its children; stop at load, before playing.
     k = c.windll.kernel32
     k.CreateJobObjectW.restype = c.c_void_p
@@ -35,6 +36,14 @@ def launch(cmd, env):
             raise RuntimeError('cannot isolate launcher')
         assert c.windll.ntdll.NtResumeProcess(c.c_void_p(ph)) == 0
         assert _winapi.WaitForSingleObject(ph, 30000) == 0
+        if started is not None:
+            for _ in range(300):
+                info = (c.c_uint * 12)()
+                assert k.QueryInformationJobObject(job, 1, info, c.sizeof(info), None)
+                if not info[10] or (started.exists() and 'spel gestart, pid ' in started.read_text(errors='replace')):
+                    return _winapi.GetExitCodeProcess(ph), info[9]
+                time.sleep(.05)
+            raise TimeoutError('no child outcome')
         return _winapi.GetExitCodeProcess(ph)
     finally:
         k.TerminateJobObject(job, 1)
@@ -51,6 +60,48 @@ def launch(cmd, env):
         _winapi.CloseHandle(ph)
 
 
+def handoff(a, home, env, cmd, version):
+    # Exercise the previous launcher's real transfer, not just its zero exit code.
+    fb = home/'cache/fallback'
+    fb.mkdir(parents=True)
+    child, dll = fb/'launcher.exe', fb/'swat4online.dll'
+    cached = fb.parent/dll.name
+    shutil.copyfile(a.exe, child)
+    shutil.copyfile(a.current, dll)
+    shutil.copyfile(a.old, cached)
+    assert digest(cached) != digest(dll)
+    if a.case == 'tamper':
+        with dll.open('ab') as out:
+            out.write(b'changed')  # the writable plan will match; the release must not
+    sha = '0'*64 if a.case == 'digest' else digest(dll)
+    plan_version = '0.0.1' if a.case == 'version' else version
+    (fb/'plan.txt').write_text(f'version {plan_version}\nlauncher {version}\n'
+                               f'file __mod__\\swat4online.dll swat4online.dll {sha} {dll.stat().st_size}\n')
+    env['SWAT4ONLINE_NOUPDATE'] = '1'  # offline; unlike --no-update this allows ordinary handoff
+    cmd[0] = a.parent
+    if a.case != 'pinned':
+        cmd.remove('--no-update')
+    direct = a.case in ('pinned', 'badpath')
+    if direct:
+        cmd[0] = child
+        env.update(SWAT4ONLINE_FALLBACK='1', SWAT4ONLINE_DAT=str(a.parent.with_suffix('.bin')),
+                   SWAT4ONLINE_SINGLE='0', SWAT4ONLINE_TARGET=str(a.exe if a.case == 'badpath' else a.parent))
+    started = home/'logs/launcher.log'
+    rc, count = launch(cmd, env, started)
+    log = home/'logs/mod.log'
+    text = log.read_text(errors='replace') if log.exists() else ''
+    resumed = started.exists() and 'spel gestart, pid ' in started.read_text(errors='replace')
+    print(a.edition, a.role, a.case, 'root', rc, 'processes', count, 'resumed', resumed,
+          'launcher', digest(child), 'cache', digest(cached), 'loaded', text.splitlines()[:1])
+    if not direct:
+        assert 'nieuwere launcher' in (home/'logs/update.log').read_text(errors='replace')
+    if a.case == 'valid':
+        assert count == 3 and resumed and f'swat4-online {version} geladen' in text
+        assert digest(cached) == digest(a.current)
+    else:
+        assert not text and not resumed and (rc == 1 if direct else count == 2)
+
+
 def check(a, home):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('SWAT4ONLINE_')}
     env.update(SWAT4ONLINE_HOME=str(home), SWAT4ONLINE_TESTMODE='1', USERPROFILE=str(home),
@@ -59,6 +110,8 @@ def check(a, home):
     cmd = [a.exe, '--' + a.edition, '--no-update']
     cmd += (['--host-lan', 'coop', 'FoodWall', '0', '900', '5', '1'] if a.role == 'host'
             else ['--join-lan', '127.0.0.1:53217'])
+    if a.parent:
+        return handoff(a, home, env, cmd, version)
     dll = home/'cache/swat4online.dll'
     stamp = dll.parent/'.swat4online-cache'
     log = home/'logs/mod.log'
@@ -99,7 +152,12 @@ if __name__ == '__main__':
         parser.add_argument(key, type=lambda s: Path(s).resolve(strict=True))
     parser.add_argument('edition', choices=['original', 'tss'])
     parser.add_argument('role', choices=['host', 'join'])
-    parser.add_argument('case', choices=['repair', 'locked', 'fallback', 'redirect'])
+    parser.add_argument('--parent', type=lambda s: Path(s).resolve(strict=True))
+    parser.add_argument('case')
     args = parser.parse_args()
+    choices = ('valid', 'tamper', 'digest', 'version', 'pinned', 'badpath') if args.parent else (
+        'repair', 'locked', 'fallback', 'redirect')
+    if args.case not in choices:
+        parser.error('expected one of ' + ', '.join(choices))
     with tempfile.TemporaryDirectory(dir=os.environ['TEMP']) as directory:
         check(args, Path(directory))

@@ -153,8 +153,24 @@ struct ReadPin {
     }
 };
 
-bool PinPartyMod(HANDLE archive, const dat::Index& index, const std::wstring& dll, ReadPin& pin) {
-    const auto* entry = index.Find("__mod__\\swat4online.dll");
+bool HandoffPaths(const std::wstring& home, const std::wstring& bin) {
+    auto env = [](const wchar_t* name) {
+        wchar_t value[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableW(name, value, MAX_PATH);
+        return n && n < MAX_PATH ? std::wstring(value, n) : std::wstring();
+    };
+    const auto target = env(L"SWAT4ONLINE_TARGET"), single = env(L"SWAT4ONLINE_SINGLE");
+    const auto child = update::FallbackDir(home) + L"\\launcher.exe";
+    if (env(L"SWAT4ONLINE_FALLBACK") != L"1" || env(L"SWAT4ONLINE_DAT") != bin ||
+        _wcsicmp(util::ModulePath(nullptr).c_str(), child.c_str()) ||
+        target.size() <= 4 || _wcsicmp(target.c_str() + target.size() - 4, L".exe") ||
+        !_wcsicmp(target.c_str(), child.c_str()) || !util::FileExists(target)) return false;
+    return (single == L"1" && bin == target) ||
+           (single == L"0" && bin == target.substr(0, target.size() - 4) + L".bin");
+}
+
+bool PinPartyMod(HANDLE archive, const dat::Entry* entry, const std::wstring& dll, ReadPin& pin,
+                 bool handoff) {
     if (!entry || !entry->size || entry->size > 16 * 1024 * 1024) return false;
     const DWORD size = static_cast<DWORD>(entry->size);
     std::string expected(size, '\0');
@@ -164,6 +180,8 @@ bool PinPartyMod(HANDLE archive, const dat::Index& index, const std::wstring& dl
     DWORD got = 0;
     if (!ReadFile(archive, expected.data(), size, &got, &at) || got != size ||
         expected.find("swat4-online " SWAT4ONLINE_VERSION " geladen") == std::string::npos) return false;
+
+    if (handoff && !update::PairedFallback(util::Parent(util::Parent(dll)), expected)) return false;
 
     auto matches = [&] {
         LARGE_INTEGER length{};
@@ -179,7 +197,7 @@ bool PinPartyMod(HANDLE archive, const dat::Index& index, const std::wstring& dl
 // Writes executables, DLLs and small files to MyGames\cache, only when they changed.
 // A newer update that could not be written to the exe folder sits in cache\fallback and
 // takes precedence over the old files inside the exe.
-bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::wstring& cacheDir, bool party) {
+bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::wstring& cacheDir, bool party, bool handoff) {
     util::CreateDirs(cacheDir);
     const std::wstring stampPath = cacheDir + L"\\.swat4online-cache";
     std::string oldStamp = util::ReadTextFile(stampPath);
@@ -199,6 +217,8 @@ bool SyncCache(const std::wstring& datPath, const dat::Index& index, const std::
     bool ok = true;
     for (const dat::Entry& e : index.Entries()) {
         if (StaysVirtual(e.path)) continue;
+        // Never stamp the older archive DLL as the active handoff DLL.
+        if (handoff && e.path == "__mod__\\swat4online.dll") continue;
         const update::FallbackFile* over = nullptr;
         if (fallbackActive)
             for (const update::FallbackFile& f : fallback.files)
@@ -338,12 +358,13 @@ bool LoadMod(HANDLE process, const std::wstring& dll, bool party) {
     return n && n < MAX_PATH && !_wcsicmp(path, dll.c_str());
 }
 
-int Launch(const Game& game, const std::vector<std::wstring>& passArgs, bool party) {
+int Launch(const Game& game, const std::vector<std::wstring>& passArgs, bool party, bool handoff) {
     const std::wstring bin = BinPath();
     const std::wstring myGames = util::MyGamesDir();
     const std::wstring cache = myGames + L"\\cache";
 
-    ReadPin archive, mod;
+    ReadPin archive, mod, fallback;
+    if (handoff && !HandoffPaths(myGames, bin)) return 1;
     if (party && !archive.open(bin)) {
         Fail(L"Kan het databestand voor LAN niet vastzetten.");
         return 1;
@@ -363,8 +384,17 @@ int Launch(const Game& game, const std::vector<std::wstring>& passArgs, bool par
     const std::wstring gameExe = workDir + L"\\" + game.file;
     // Fails when a running game keeps its files locked; that is fine if everything is there.
     const std::wstring dll = cache + L"\\swat4online.dll";
-    if ((!SyncCache(bin, index, cache, party) && (party || !util::FileExists(gameExe))) ||
-        (party && !PinPartyMod(archive.file, index, dll, mod))) {
+    const auto* entry = index.Find("__mod__\\swat4online.dll");
+    dat::Entry replacement;
+    if (handoff) {
+        LARGE_INTEGER size{};
+        if (!entry || !fallback.open(update::FallbackDir(myGames) + L"\\swat4online.dll") ||
+            !GetFileSizeEx(fallback.file, &size) || size.QuadPart <= 0) return 1;
+        replacement.size = static_cast<uint64_t>(size.QuadPart);
+        if (!PinPartyMod(fallback.file, &replacement, dll, mod, true)) return 1;
+    }
+    if ((!SyncCache(bin, index, cache, party, handoff) && (party || !util::FileExists(gameExe))) ||
+        (party && !handoff && !PinPartyMod(archive.file, entry, dll, mod, false))) {
         Fail(L"Kan de spelbestanden niet klaarzetten in:\n" + cache);
         return 1;
     }
@@ -500,8 +530,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                        (args[1] == L"--host-lan" || args[1] == L"--join-lan");
     if (pinned && (!party || std::find(args.begin(), args.end(), L"--no-update") != args.end())) return 2;
     if (!lan::Launcher(args)) return 2;
-    if (party && (EnvOn(L"SWAT4ONLINE_FALLBACK") || GetEnvironmentVariableW(L"SWAT4ONLINE_DAT", nullptr, 0)))
-        return 1;
+    const bool handoff = party && (GetEnvironmentVariableW(L"SWAT4ONLINE_FALLBACK", nullptr, 0) ||
+                                   GetEnvironmentVariableW(L"SWAT4ONLINE_DAT", nullptr, 0));
+    if (pinned && handoff) return 1;
     if (args.size() == 3 && args[1] == L"--join-lan") {
         util::Log(L"launcher", "LAN JOIN");
     } else {
@@ -514,11 +545,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const std::wstring myGames = util::MyGamesDir();
     // The exe folder was read-only: a newer launcher and mod may wait in the cache.
     if (!party && update::CheckFallback(myGames, SWAT4ONLINE_VERSION, args, DatPath(), IsSingle())) return 0;
-    if (!pinned && !RunUpdates()) return 0;
+    if (!pinned && !handoff && !RunUpdates()) return 0;
 
     const auto edition = args.empty() ? L"" : args.front();
     const Game& game = edition == L"--original" ? kSwat4 : kTss;
     if (edition == L"--original" || edition == L"--swat4" || edition == L"--tss") args.erase(args.begin());
     feedback::AfterCrash(util::MyGamesDir() + L"\\" + game.dir, util::Widen(SWAT4ONLINE_VERSION));
-    return Launch(game, args, party);
+    return Launch(game, args, party, handoff);
 }

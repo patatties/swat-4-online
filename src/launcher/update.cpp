@@ -417,6 +417,29 @@ bool OlderThan(const std::string& a, const std::string& b) {
 
 std::wstring FallbackDir(const std::wstring& myGames) { return myGames + L"\\cache\\fallback"; }
 
+// A writable plan is not a trust anchor. Only the exact post-signing DLL
+// paired with this launcher at release time can replace the archive entry.
+bool PairedFallback(const std::wstring& home, const std::string& body) {
+#ifdef SWAT4ONLINE_PAIR_SHA256
+    constexpr char digest[] = SWAT4ONLINE_PAIR_SHA256;
+    if (Sha256Hex(body.data(), body.size()) != digest) return false;
+    std::istringstream plan(util::ReadTextFile(FallbackDir(home) + L"\\plan.txt"));
+    std::string line;
+    auto next = [&] {
+        if (!std::getline(plan, line)) return false;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return true;
+    };
+    if (!next() || line != "version " SWAT4ONLINE_VERSION ||
+        !next() || line != "launcher " SWAT4ONLINE_VERSION || !next()) return false;
+    if (line == "head" && !next()) return false;
+    return line == std::string("file __mod__\\swat4online.dll swat4online.dll ") + digest + " " +
+                   std::to_string(body.size()) && !next();
+#else
+    return false;  // unpaired development build
+#endif
+}
+
 bool ReadFallbackPlan(const std::wstring& myGames, FallbackPlan* plan) {
     *plan = FallbackPlan{};
     const std::string text = util::ReadTextFile(FallbackDir(myGames) + L"\\plan.txt");

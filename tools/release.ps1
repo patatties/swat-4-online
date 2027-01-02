@@ -11,6 +11,12 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # Our own program is signed before anything is packed or hashed: every byte written to it later breaks the signature.
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $SignTool "$work\build\Release\swat4online.dll"
 if ($LASTEXITCODE) { throw "signing failed or is not set up (exit $LASTEXITCODE): no release without signatures" }
+# Bind the launcher to the final signed bytes, never to the writable fallback plan alone.
+$paired = "$work\build\Release\swat4online.dll"
+$hash = (Get-FileHash -LiteralPath $paired -Algorithm SHA256).Hash
+& "$PSScriptRoot\build.ps1" -PairedDll $paired
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ((Get-FileHash -LiteralPath $paired -Algorithm SHA256).Hash -ne $hash) { throw "signed DLL changed" }
 if (-not $Out) { $Out = "$work\release\$version" }
 $out = $Out
 if (Test-Path $out) { Remove-Item -Recurse -Force $out -Confirm:$false }

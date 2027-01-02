@@ -27,6 +27,9 @@ add_library(minhook STATIC
 add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp
                src/launcher/brand.cpp src/launcher/feedback.cpp src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "SWAT 4")
+if(SWAT4ONLINE_PAIR_SHA256)
+  target_compile_definitions(launcher PRIVATE SWAT4ONLINE_PAIR_SHA256="${SWAT4ONLINE_PAIR_SHA256}")
+endif()
 target_link_options(launcher PRIVATE /MANIFEST:NO)
 target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi32 shlwapi)
 
