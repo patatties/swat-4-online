@@ -29,7 +29,7 @@ de rechthebbenden.
 
 Nodig: Visual Studio Build Tools 2022 met C++.
 
-De launcher-exe krijgt via `src/launcher/launcher.rc` de versie-info (FileVersion/ProductVersion) die bij `VERSION` hoort; verhoog je `VERSION`, werk dan ook de getallen en strings in `launcher.rc` bij.
+CMake genereert FileVersion en ProductVersion voor de launcher en de mod-DLL uit `VERSION` via `src/common/version.rc.in`. Controleer beide gebouwde bestanden met `python tests/fixed-version.py <Release-map>`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
