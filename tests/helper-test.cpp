@@ -1,6 +1,58 @@
 // Disposable, isolated working directory only. IPC stand-in is this very test,
 // never the registered helper. No discovery, resolver or transaction calls.
+// Fault injection only in the isolated helper-test translation unit. Real
+// filesystem and process boundaries; only the selected operation fails.
+#include <windows.h>
+#include <string>
+namespace fault {
+std::wstring mode;
+HANDLE stage = INVALID_HANDLE_VALUE, marker = INVALID_HANDLE_VALUE;
+bool hit = false;
+bool fail(const wchar_t* name) {
+    if (mode != name) return false;
+    hit = true;
+    SetLastError(ERROR_WRITE_FAULT);
+    return true;
+}
+HANDLE create(LPCWSTR path,DWORD access,DWORD share,LPSECURITY_ATTRIBUTES sa,DWORD how,DWORD flags,HANDLE tpl) {
+    std::wstring name(path);
+    name = name.substr(name.find_last_of(L'\\')+1);
+    bool s = how==CREATE_NEW && name==L"state.new", m = how==CREATE_NEW && name==L"pending";
+    if ((s && fail(L"create")) || (m && fail(L"marker-create"))) return INVALID_HANDLE_VALUE;
+    HANDLE h = CreateFileW(path,access,share,sa,how,flags,tpl);
+    if (s) stage = h;
+    if (m) marker = h;
+    return h;
+}
+BOOL write(HANDLE h,LPCVOID data,DWORD n,LPDWORD done,LPOVERLAPPED ov) {
+    if (h==stage && fail(L"write")) return FALSE;
+    if (h==stage && fail(L"partial")) n /= 2;
+    if (h==marker && h!=stage && fail(L"marker-write")) return FALSE;
+    return WriteFile(h,data,n,done,ov);
+}
+BOOL flush(HANDLE h) {
+    if ((h==stage && fail(L"flush")) || (h==marker && h!=stage && fail(L"marker-flush"))) return FALSE;
+    return FlushFileBuffers(h);
+}
+BOOL move(LPCWSTR from,LPCWSTR to,DWORD flags) {
+    return !fail(L"replace") && MoveFileExW(from,to,flags);
+}
+BOOL remove(LPCWSTR path) {
+    if (std::wstring(path).find(L"\\pending")!=std::wstring::npos && fail(L"marker-clear")) return FALSE;
+    return DeleteFileW(path);
+}
+}
+#define CreateFileW ::fault::create
+#define WriteFile ::fault::write
+#define FlushFileBuffers ::fault::flush
+#define MoveFileExW ::fault::move
+#define DeleteFileW ::fault::remove
 #include "../src/launcher/helper.cpp"
+#undef CreateFileW
+#undef WriteFile
+#undef FlushFileBuffers
+#undef MoveFileExW
+#undef DeleteFileW
 #include <fstream>
 #include <iostream>
 #define REQUIRE(x) do { if (!(x)) { std::cerr << "failed line " << __LINE__ << '\n'; return 1; } } while (0)
@@ -29,7 +81,8 @@ int wmain(int argc, wchar_t** argv) {
         std::ofstream("resumed") << "ok";
         return 0;
     }
-    if (argc == 2 && wstring(argv[1]) == L"evidence") {
+    if ((argc == 2 || argc == 3) && wstring(argv[1]) == L"evidence") {
+        if (argc == 3) fault::mode = argv[2];
         wchar_t cwd[MAX_PATH]{};
         REQUIRE(GetCurrentDirectoryW(MAX_PATH,cwd) < MAX_PATH);
         std::string key;
@@ -40,6 +93,7 @@ int wmain(int argc, wchar_t** argv) {
         Pins production;
         REQUIRE(!ApprovedHelper(production,base,swat_channel::detail::kPublicKey));
         auto pin = ApprovedHelper(pins,base,key);
+        if (argc == 3 && !fault::hit) return 8;
         if (!pin) return 7;
         REQUIRE(pin->role == "TwoFly:TF-SWAT-H1" && pin->leaf == std::string(64,'a'));
         REQUIRE(!DeleteFileW((base+L"\\incoming\\list.json").c_str()));

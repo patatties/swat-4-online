@@ -240,6 +240,28 @@ struct Floor {
         return true;
     }
 };
+
+// Unlike the download writer, a failed floor write is evidence. Never unlink
+// an incomplete file: even zero bytes must block the next process.
+bool WriteOnce(const wstring& path, const string& bytes) {
+    HANDLE h = CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                           FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    bool ok = WriteFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr) && n==bytes.size() && FlushFileBuffers(h);
+    return CloseHandle(h) && ok;
+}
+
+bool BeginChange(const wstring& pending, HANDLE lock, const List& next) {
+    string record = std::to_string(next.pin.serial)+" "+next.bodyHash+"\n";
+    if (WriteOnce(pending,record)) return true;
+    // Directory creation of a new file can fail even while the existing
+    // exclusive lock remains writable. Any nonempty lock is a permanent stop.
+    DWORD n = 0;
+    WriteFile(lock,record.data(),DWORD(record.size()),&n,nullptr);
+    FlushFileBuffers(lock);
+    return false;
+}
 } // namespace evidence
 
 std::optional<HelperPin> ApprovedHelper(Pins& pins,const wstring& base,const std::string& key) {
@@ -256,27 +278,38 @@ std::optional<HelperPin> ApprovedHelper(Pins& pins,const wstring& base,const std
     auto lock = pins.keep(CreateFileW((dir+L"\\lock").c_str(),GENERIC_READ | GENERIC_WRITE,0,nullptr,
         fresh ? CREATE_NEW : OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!lock || !GetFileInformationByHandle(lock,&info) || info.nNumberOfLinks!=1 ||
+    if (!lock || !GetFileInformationByHandle(lock,&info) || info.nNumberOfLinks!=1 || info.nFileSizeHigh || info.nFileSizeLow ||
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
     Floor floor;
     auto state = dir+L"\\state";
     auto tmp = dir+L"\\state.new";
     if (GetFileAttributesW(tmp.c_str())!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND) return {};
+    auto pending = dir+L"\\pending";
+    if (GetFileAttributesW(pending.c_str())!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND) return {};
     string prior;
     if (!fresh) {
         Pins read;
         auto h = read.file(state);
         if (!h || !d::read(h,2*maxList+maxManifest+77,prior) || !floor.decode(prior,key)) return {};
     }
+    // Arm before applying any newer list, equal-serial conflict or completed
+    // manifest. A clean identical replay need not write anything.
+    if (next.pin.serial < floor.latest.pin.serial) return {};
+    bool change = next.pin.serial != floor.latest.pin.serial || next.bodyHash != floor.latest.bodyHash ||
+                  (matched && floor.manifest != text);
+    if (change && !BeginChange(pending,lock,next)) return {};
     if (!floor.advance(next)) return {};
     if (matched && next.bodyHash==floor.latest.bodyHash) floor.manifest = text;
     auto bytes = floor.encode();
     if (bytes != prior) {
-        if (!d::create(tmp,bytes) || !MoveFileExW(tmp.c_str(),state.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        if (!change || !WriteOnce(tmp,bytes) || !MoveFileExW(tmp.c_str(),state.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             return {};
     }
     string saved;
     auto h = pins.file(state);
-    if (!h || !d::read(h,DWORD(bytes.size()),saved) || saved!=bytes || floor.denied || !matched) return {};
+    if (!h || !d::read(h,DWORD(bytes.size()),saved) || saved!=bytes) return {};
+    // Disarm only after write-through replacement and exact pinned readback.
+    if (change && !DeleteFileW(pending.c_str())) return {};
+    if (floor.denied || !matched) return {};
     return Manifest(next,text); // never authorize from the saved copy
 }

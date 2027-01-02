@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run('missing newer manifest', (b[0],None))
     run('prior after missing', evidence(44,'0.9.1'))
     run('complete retry', b, True)
-    run('revoked', evidence(46,'0.9.2',helper=''))
+    withdrawal = evidence(46,'0.9.2',helper='')
+    run('revoked', withdrawal)
     run('prior after revoked', b)
     run('same release after revocation', evidence(47,'0.9.2'))
     for i, fault in enumerate(['rows','asset','friends','launcher','duplicate']):
@@ -87,3 +88,27 @@ with tempfile.TemporaryDirectory() as tmp:
     run('corrupt floor',c)
     (base/'floor/state').unlink()
     run('missing floor',c)
+# Each call launches a new process. No fault is injected on replay.
+for mode in ['write','partial','flush','create','replace','marker-create','marker-write',
+             'marker-flush','marker-clear','success']:
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        floor = home/'helper-v1/floor'
+        incoming = home/'helper-v1/incoming'
+        incoming.mkdir(parents=True)
+        (home/'pub').write_text(ephemeral.public_of(pair))
+        def attempt(proofs, fault=None):
+            for name, data in zip(['list.json','twofly-manifest.txt'], proofs):
+                (incoming/name).write_bytes(data)
+            cmd = [exe,'evidence'] + ([fault] if fault else [])
+            return subprocess.run(cmd,cwd=home,timeout=10).returncode
+        assert attempt(b) == 0
+        before = (floor/'state').read_bytes()
+        rc = attempt(withdrawal, None if mode=='success' else mode)
+        replay = attempt(b)
+        blocked = ((floor/'pending').exists() or (floor/'state.new').exists() or (floor/'lock').stat().st_size != 0)
+        print(mode,'denial',rc,'replay',replay,'blocked',blocked,flush=True)
+        assert rc == replay == 7 and blocked == (mode!='success')
+        if mode not in ('marker-clear','success'): assert (floor/'state').read_bytes()==before
+        if mode in ('write','partial','flush','replace'): assert (floor/'state.new').exists()
+        if mode!='success': assert attempt(c)==7
