@@ -31,7 +31,7 @@ if(SWAT4ONLINE_PAIR_SHA256)
   target_compile_definitions(launcher PRIVATE SWAT4ONLINE_PAIR_SHA256="${SWAT4ONLINE_PAIR_SHA256}")
 endif()
 target_link_options(launcher PRIVATE /MANIFEST:NO)
-target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi32 shlwapi)
+target_link_libraries(launcher PRIVATE common winhttp bcrypt wintrust crypt32 advapi32 user32 gdi32 shlwapi)
 
 # The mod: loaded into the game by the launcher before the game's own code runs.
 add_library(mod SHARED src/mod/dllmain.cpp src/mod/vfs.cpp src/mod/registry.cpp src/mod/testmode.cpp
@@ -46,3 +46,7 @@ target_link_libraries(probe PRIVATE advapi32)
 # Loopback only: real hook functions with a stand-in for the native LAN browser and engine Exec.
 add_executable(party-contract EXCLUDE_FROM_ALL tests/party.cpp)
 target_link_libraries(party-contract PRIVATE ws2_32)
+
+# Offline fixture only. The test executable replaces WinHttpOpen with abort.
+add_executable(signed-channel-test EXCLUDE_FROM_ALL tests/signed-channel.cpp)
+target_link_libraries(signed-channel-test PRIVATE common winhttp bcrypt wintrust crypt32 advapi32)
