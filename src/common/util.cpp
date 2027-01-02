@@ -77,17 +77,23 @@ bool FileExists(const std::wstring& path) {
 }
 
 void Log(const wchar_t* name, const std::string& line) {
-    static std::wstring dir;
-    if (dir.empty()) {
-        dir = MyGamesDir() + L"\\logs";
-        CreateDirs(dir);
-    }
+    // Initialised once, also when several threads log at the same time.
+    static const std::wstring dir = [] {
+        std::wstring d = MyGamesDir() + L"\\logs";
+        CreateDirs(d);
+        return d;
+    }();
     std::wstring path = dir + L"\\" + name + L".log";
     WIN32_FILE_ATTRIBUTE_DATA info{};
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow > 4 * 1024 * 1024)
         MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
-    HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    // Another process (launcher, game, a virus scanner) can have the file open for a moment: try a few times.
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 10 && h == INVALID_HANDLE_VALUE; ++i) {
+        if (i) Sleep(20);
+        h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
     if (h == INVALID_HANDLE_VALUE) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
