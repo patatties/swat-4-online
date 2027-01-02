@@ -14,9 +14,6 @@ int AppendToDat(const std::wstring& datPath, const std::vector<std::pair<std::st
 // Data that updates have replaced is left out. Returns 0 on success.
 int BuildSingle(const std::wstring& launcherExe, const std::wstring& datPath, const std::wstring& outPath);
 
-// Replaces the launcher at the start of a single exe. The exe must not be running.
-int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe);
-
 // True when the bytes are a complete, 32-bit (x86) Windows PE image.
 bool IsPe32(const std::string& bytes);
 

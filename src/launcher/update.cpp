@@ -13,7 +13,7 @@
 //   <sha256-hex> *<asset-name>
 // Both the manifest itself and every asset named in it must match checksums.txt.
 //
-// The launcher asset is our own code only (no game icon); the icon is added locally.
+// The downloaded launcher must remain byte-identical to the verified release asset.
 #include "update.h"
 
 #include <windows.h>
@@ -29,7 +29,6 @@
 
 #include "../common/dat.h"
 #include "../common/util.h"
-#include "brand.h"
 #include "pack.h"
 #include "updatelist.h"
 
@@ -108,24 +107,6 @@ std::string DatEntryHash(const std::wstring& datPath, const dat::Entry& e) {
     bool ok = buf.empty() || (ReadFile(h, buf.data(), static_cast<DWORD>(buf.size()), &got, &ov) && got == buf.size());
     CloseHandle(h);
     return ok ? Sha256Hex(buf.data(), buf.size()) : std::string();
-}
-
-// Writes one file out of a .dat (the game's own Swat4.exe, used for its icon).
-bool ExtractEntryTo(const std::wstring& datPath, const std::string& path, const std::wstring& target) {
-    dat::Index index;
-    if (!index.Load(datPath, nullptr)) return false;
-    const dat::Entry* e = index.Find(path);
-    if (!e || e->size > 64ull * 1024 * 1024) return false;
-    HANDLE h = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    std::string data(static_cast<size_t>(e->size), '\0');
-    OVERLAPPED ov{};
-    ov.Offset = static_cast<DWORD>(e->offset);
-    ov.OffsetHigh = static_cast<DWORD>(e->offset >> 32);
-    DWORD got = 0;
-    const bool ok = data.empty() || (ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &got, &ov) && got == data.size());
-    CloseHandle(h);
-    return ok && util::WriteTextFile(target, data);
 }
 
 bool SafeAssetName(const std::string& s) {
@@ -330,16 +311,7 @@ bool WriteFallbackFromStage(const std::wstring& myGames, const std::wstring& sta
     out.ok = true;
     out.version = pd.version;
     std::vector<std::wstring> keep = {L"plan.txt"};
-    if (pd.head) {
-        const std::string body = util::ReadTextFile(stageDir + L"\\launcher.exe");
-        if (ValidLauncher(body) && util::WriteTextFile(dir + L"\\launcher.exe", body)) {
-            out.launcherVersion = pd.launcherVersion;
-            out.head = true;
-            keep.push_back(L"launcher.exe");
-        } else {
-            util::Log(L"update", "launcher in de cache zetten mislukt, alleen de mod uit de cache");
-        }
-    }
+    if (pd.head) return false;
     for (const PlanFile& f : pd.files) {
         const std::string body = util::ReadTextFile(stageDir + L"\\" + util::Widen(f.name));
         const std::string sha = Sha256Hex(body.data(), body.size());
@@ -351,20 +323,23 @@ bool WriteFallbackFromStage(const std::wstring& myGames, const std::wstring& sta
         out.files.push_back({f.path, f.name, f.sha256.empty() ? sha : LowerHex(f.sha256), body.size()});
         keep.push_back(util::Widen(f.name));
     }
-    if (out.files.empty() && !out.head) return false;
+    if (out.files.empty()) return false;
     CleanDirExcept(dir, keep);
     WriteFallbackPlan(myGames, out);
     return true;
 }
 
-bool WriteFallbackLauncher(const Manifest& m, const std::string& body, const std::wstring& iconSource) {
+bool WriteFallbackLauncher(const Manifest& m, const std::string& body) {
     const std::wstring myGames = util::MyGamesDir();
     const std::wstring dir = FallbackDir(myGames);
     if (!util::CreateDirs(dir)) return false;
     const std::wstring target = dir + L"\\launcher.exe";
-    if (!util::WriteTextFile(target, body)) return false;
-    if (util::FileExists(iconSource) && BrandWithIcon(iconSource, target) != 0)
-        util::Log(L"update", "icoon zetten mislukt, launcher werkt zonder spelicoon");
+    const std::wstring fresh = target + L".new";
+    if (!util::WriteTextFile(fresh, body) || util::ReadTextFile(fresh) != body ||
+        !MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(fresh.c_str());
+        return false;
+    }
     FallbackPlan plan;
     ReadFallbackPlan(myGames, &plan);
     plan.ok = true;
@@ -574,7 +549,7 @@ void CleanupOldLauncher() {
     DeleteFileW((exe + L".new").c_str());
 }
 
-SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion) {
+SelfResult SelfUpdate(const Manifest& m, const std::string& currentVersion) {
     if (m.launcher.version.empty() || !OlderThan(currentVersion, m.launcher.version)) return SelfResult::NotNeeded;
     // Development builds and a just-updated launcher never replace themselves (no update loops).
     if (NoSelfUpdate(currentVersion)) return SelfResult::NotNeeded;
@@ -599,30 +574,27 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
         util::Log(L"update", "launcher-asset is geen geldige 32-bits PE, launcher niet bijgewerkt");
         return SelfResult::Failed;
     }
-    if (!util::WriteTextFile(fresh, body)) {
-        if (WriteFallbackLauncher(m, body, iconSource)) {
+    if (!util::WriteTextFile(fresh, body) || util::ReadTextFile(fresh) != body) {
+        if (WriteFallbackLauncher(m, body)) {
             util::Log(L"update", "exe-map niet schrijfbaar; launcher " + m.launcher.version + " in de cache gezet (fallback)");
             return SelfResult::Failed;
         }
         util::Log(L"update", "kan de nieuwe launcher niet naast de oude zetten (map alleen-lezen?)");
         return SelfResult::Failed;
     }
-    // The release exe has no icon of its own: the game icon comes from the user's own Swat4.exe.
-    if (util::FileExists(iconSource) && BrandWithIcon(iconSource, fresh) != 0)
-        util::Log(L"update", "icoon zetten mislukt, launcher werkt zonder spelicoon");
     // A running exe can be renamed but not overwritten.
     DeleteFileW(old.c_str());
     if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         util::Log(L"update", "kan de draaiende launcher niet hernoemen, fout " + std::to_string(GetLastError()));
         DeleteFileW(fresh.c_str());
-        if (WriteFallbackLauncher(m, body, iconSource))
+        if (WriteFallbackLauncher(m, body))
             util::Log(L"update", "launcher " + m.launcher.version + " in de cache gezet (fallback)");
         return SelfResult::Failed;
     }
     if (!MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         util::Log(L"update", "kan de nieuwe launcher niet plaatsen, oude teruggezet");
         MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
-        if (WriteFallbackLauncher(m, body, iconSource))
+        if (WriteFallbackLauncher(m, body))
             util::Log(L"update", "launcher " + m.launcher.version + " in de cache gezet (fallback)");
         return SelfResult::Failed;
     }
@@ -705,7 +677,7 @@ std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::
     return "mod bijgewerkt naar " + m.version;
 }
 
-SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir, const std::wstring& iconSource,
+SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir,
                        const std::string& currentVersion) {
     if (NoSelfUpdate(currentVersion)) return SelfResult::NotNeeded;
     const std::wstring myGames = util::MyGamesDir();
@@ -716,21 +688,22 @@ SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir, const st
             return SelfResult::NotNeeded;
         }
     }
+    // A signed starter cannot be embedded in an overlay. Conversion belongs
+    // to the external bridge, before this updater sees the split install.
+    if (!m.launcher.version.empty() && OlderThan(currentVersion, m.launcher.version)) {
+        util::Log(L"update", "nieuwe launcher vereist een aparte .bin; installatie niet gewijzigd");
+        return SelfResult::Failed;
+    }
     const std::wstring exe = TargetExe();
     dat::Index index;
     if (!index.Load(exe, nullptr)) return SelfResult::Failed;
 
     util::CreateDirs(stageDir);
-    const auto download = [&](const std::string& asset, const std::string& sha, uint64_t size, const std::wstring& to,
-                              bool launcher) {
+    const auto download = [&](const std::string& asset, const std::string& sha, uint64_t size, const std::wstring& to) {
         std::string body;
         if (!Fetch(asset, &body, 64 * 1024 * 1024) || body.size() != size ||
             Sha256Hex(body.data(), body.size()) != LowerHex(sha)) {
             util::Log(L"update", "download mislukt of hash klopt niet: " + asset + ", update overgeslagen");
-            return false;
-        }
-        if (launcher && !ValidLauncher(body)) {
-            util::Log(L"update", "launcher-asset is geen geldige 32-bits PE: " + asset + ", update overgeslagen");
             return false;
         }
         if (!util::WriteTextFile(to, body)) {
@@ -740,26 +713,14 @@ SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir, const st
         return true;
     };
 
-    // Plan: "version <x>", "launcher <x>" + "head" when the launcher changes,
+    // Mod-only plan: "version <x>",
     // "file <path-in-dat> <name in stageDir> <sha256> <size>".
     std::string plan = "version " + m.version + "\n";
     const std::wstring helper = stageDir + L"\\launcher.exe";
-    const bool newHead = !m.launcher.version.empty() && OlderThan(currentVersion, m.launcher.version);
-    if (newHead) {
-        if (!download(m.launcher.asset, m.launcher.sha256, m.launcher.size, helper, true)) {
-            CleanStage(stageDir);
-            return SelfResult::Failed;
-        }
-        // The game's icon comes from the user's own Swat4.exe in the data file.
-        if (!util::FileExists(iconSource)) ExtractEntryTo(exe, "content\\system\\swat4.exe", iconSource);
-        if (util::FileExists(iconSource) && BrandWithIcon(iconSource, helper) != 0)
-            util::Log(L"update", "icoon zetten mislukt, launcher werkt zonder spelicoon");
-        plan += "launcher " + m.launcher.version + "\nhead\n";
-    }
     for (const ManifestFile& f : m.files) {
         const dat::Entry* e = index.Find(f.path);
         if (e && e->size == f.size && DatEntryHash(exe, *e) == f.sha256) continue;
-        if (!download(f.asset, f.sha256, f.size, stageDir + L"\\" + util::Widen(f.asset), false)) {
+        if (!download(f.asset, f.sha256, f.size, stageDir + L"\\" + util::Widen(f.asset))) {
             CleanStage(stageDir);
             return SelfResult::Failed;
         }
@@ -771,7 +732,7 @@ SelfResult StageSingle(const Manifest& m, const std::wstring& stageDir, const st
         CleanStage(stageDir);
         return SelfResult::NotNeeded;
     }
-    if (!newHead) {
+    {
         // Only the mod changes: the launcher part of this exe does the work.
         HANDLE h = CreateFileW(exe.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
@@ -816,7 +777,8 @@ int ApplySingle(const std::wstring& target, DWORD parentPid, const std::wstring&
     }
     const std::string planText = util::ReadTextFile(stageDir + L"\\plan.txt");
     PlanData pd;
-    const bool havePlan = ParsePlanText(planText, &pd);
+    // Never let an old updater install this helper as a padded executable head.
+    if (!ParsePlanText(planText, &pd) || pd.head || !pd.launcherVersion.empty() || pd.files.empty()) return 4;
 
     // A virus scanner or OneDrive can hold the file for a moment. A running game holds it for
     // longer; then this update waits for the next start.
@@ -851,7 +813,7 @@ int ApplySingle(const std::wstring& target, DWORD parentPid, const std::wstring&
         }
         // Read-only folder, read-only file or no rights: keep the update in the cache and
         // use it from there on the next start.
-        if (havePlan && WriteFallbackFromStage(myGames, stageDir, pd)) {
+        if (WriteFallbackFromStage(myGames, stageDir, pd)) {
             util::WriteTextFile(myGames + L"\\mod-version.txt", pd.version);
             util::Log(L"update", "de exe is niet schrijfbaar; update " + pd.version +
                                      " in de cache gezet (fallback), wordt bij de volgende start gebruikt");
@@ -867,8 +829,7 @@ int ApplySingle(const std::wstring& target, DWORD parentPid, const std::wstring&
     for (const PlanFile& f : pd.files) files.emplace_back(f.path, stageDir + L"\\" + util::Widen(f.name));
     int rc = files.empty() ? 0 : AppendToDat(target, files);
     const bool appended = rc == 0 && !files.empty();
-    if (rc == 0 && pd.head) rc = ReplaceHead(target, util::ModulePath(nullptr));
-    if (appended || (rc == 0 && pd.head)) {
+    if (appended) {
         // Remove the data blocks and indexes that this and earlier updates replaced.
         const int cc = CompactDat(target);
         if (cc != 0) util::Log(L"update", "opruimen van oude blokken mislukt, code " + std::to_string(cc));

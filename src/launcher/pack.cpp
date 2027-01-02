@@ -263,22 +263,6 @@ int BuildSingle(const std::wstring& launcherExe, const std::wstring& datPath, co
     return 0;
 }
 
-int ReplaceHead(const std::wstring& singleExe, const std::wstring& launcherExe) {
-    const std::string head = PaddedHead(launcherExe);
-    if (head.empty()) return 2;
-    dat::Index index;
-    if (!index.Load(singleExe, nullptr)) return 1;
-    for (const dat::Entry& e : index.Entries())
-        if (e.offset < dat::kHeadSize) return 3;  // not a single exe: never overwrite game data
-    HANDLE out = CreateFileW(singleExe.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) return 4;
-    DWORD n = 0;
-    const bool ok = WriteFile(out, head.data(), static_cast<DWORD>(head.size()), &n, nullptr) && n == head.size();
-    FlushFileBuffers(out);
-    CloseHandle(out);
-    return ok ? 0 : 5;
-}
-
 bool IsPe32(const std::string& b) {
     if (b.size() < sizeof(IMAGE_DOS_HEADER)) return false;
     IMAGE_DOS_HEADER dos{};

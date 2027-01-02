@@ -324,13 +324,9 @@ bool RunUpdates() {
     if (!update::FetchManifest(&m)) return true;
     if (update::OlderThan(m.version, SWAT4ONLINE_VERSION)) return true;
     if (IsSingle()) {
-        const std::wstring stage = myGames + L"\\update", icon = stage + L"\\icon.exe";
-        // StageSingle makes the staging folder and fetches the icon only when there is
-        // something to download, so an up-to-date start leaves nothing behind.
-        return update::StageSingle(m, stage, icon, SWAT4ONLINE_VERSION) != update::SelfResult::Restarting;
+        return update::StageSingle(m, myGames + L"\\update", SWAT4ONLINE_VERSION) != update::SelfResult::Restarting;
     }
-    const std::wstring icon = myGames + L"\\cache\\Content\\System\\Swat4.exe";
-    if (update::SelfUpdate(m, icon, SWAT4ONLINE_VERSION) == update::SelfResult::Restarting) return false;
+    if (update::SelfUpdate(m, SWAT4ONLINE_VERSION) == update::SelfResult::Restarting) return false;
     if (util::FileExists(BinPath())) update::ApplyMod(m, BinPath(), myGames);
     return true;
 }
