@@ -36,7 +36,7 @@ bool Init(HMODULE self) {
     const std::wstring bin = util::Widen(util::IniGet(ini, "bin"));
     const std::wstring home = util::Widen(util::IniGet(ini, "home"));
     if (bin.empty() || home.empty()) return false;
-    util::Log(L"mod", std::string("swat4-online ") + SWAT4ONLINE_VERSION + " geladen");
+    util::Log(L"mod", "swat4-online " SWAT4ONLINE_VERSION " geladen");
     if (MH_Initialize() != MH_OK) return false;
     if (!vfs::Install(baseDir, home, bin)) return false;
     if (!registry::Install(home)) return false;
