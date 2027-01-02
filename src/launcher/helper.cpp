@@ -102,7 +102,36 @@ bool Marker(const wstring& path) {
     return ok;
 }
 
+// Separate role, never derived from a SWAT release, local file or registration.
+struct HelperPin {
+    std::string role, version;
+    uint64_t serial;
+    DWORD size;
+    std::string sha, leaf;
+};
+
+const HelperPin* ApprovedHelper() {
+    // No independently approved TwoFly variant or persistent helper floor yet.
+    // Remain disabled until BOTH are available in the trusted client.
+    return nullptr;
+}
+
+bool ExactBytes(HANDLE file, const HelperPin& pin) {
+    namespace trust = swat_channel::detail;
+    std::string bytes;
+    return file && pin.size && pin.size <= 128*1024*1024 && pin.sha.size() == 64 &&
+           trust::read(file,pin.size,bytes) && bytes.size() == pin.size && trust::sha(bytes) == pin.sha;
+}
+
+bool Authorized(Pins& pins, const wstring& path, const HelperPin& pin) {
+    if (pin.role != "TwoFly:TF-SWAT-H1" || pin.version.empty() || !pin.serial || pin.leaf.size() != 64) return false;
+    auto file = pins.file(path);
+    return ExactBytes(file,pin) && swat_channel::detail::trusted(file,path,pin.leaf) && Marker(path);
+}
+
 wstring Verified(Pins& pins, const wstring& exe) {
+    const auto* pin = ApprovedHelper();
+    if (!pin) return {};
     HANDLE token = nullptr;
     TOKEN_ELEVATION elevation{};
     DWORD size = 0;
@@ -117,9 +146,7 @@ wstring Verified(Pins& pins, const wstring& exe) {
     if (!_wcsicmp(exe.substr(0,exe.find_last_of(L'\\')).c_str(),dir.c_str()) || !Registered(pins,dir,exe))
         return {};
     auto path = dir + L"\\TwoFly.exe";
-    auto file = pins.file(path);
-    namespace trust = swat_channel::detail;
-    return file && trust::trusted(file,path,trust::publisher) && Marker(path) ? path : wstring{};
+    return Authorized(pins,path,*pin) ? path : wstring{};
 }
 
 struct Attributes {

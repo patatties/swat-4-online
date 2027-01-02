@@ -56,10 +56,21 @@ int wmain(int argc, wchar_t** argv) {
     REQUIRE(CreateHardLinkW(L"alias",L"SWAT 4.exe",nullptr));
     { Pins p; REQUIRE(!Registered(p,dir,game)); }
     namespace trust = swat_channel::detail;
-    { Pins p; auto file = p.file(path); REQUIRE(file && !trust::trusted(file,path,trust::publisher) && Marker(path)); }
+    constexpr char fixtureLeaf[] = "ec5b09cdb2877fa09b060985e8d0b4bdccf30d1287831afe86162a804e1aa9c4";
+    REQUIRE(!ApprovedHelper());
+    { Pins p; auto file = p.file(path); REQUIRE(file && !trust::trusted(file,path,fixtureLeaf) && Marker(path)); }
     auto other = dir + L"\\publisher.dll";
-    { Pins p; auto file = p.file(other); REQUIRE(file && trust::trusted(file,other,trust::publisher));
+    { Pins p; auto file = p.file(other); REQUIRE(file && trust::trusted(file,other,fixtureLeaf));
       REQUIRE(!trust::trusted(file,other,std::string(64,'0')) && !Marker(other)); }
+    { Pins p; auto file = p.file(other); std::string bytes;
+      REQUIRE(file && trust::read(file,16*1024*1024,bytes));
+      HelperPin pin{"TwoFly:TF-SWAT-H1","fixture",1,DWORD(bytes.size()),trust::sha(bytes),fixtureLeaf};
+      REQUIRE(!Authorized(p,other,pin)); // exact publisher DLL is not a helper
+      REQUIRE(ExactBytes(p.file(other),pin));
+      pin.size++;
+      REQUIRE(!ExactBytes(p.file(other),pin));
+      pin.size--; pin.sha[0] ^= 1;
+      REQUIRE(!ExactBytes(p.file(other),pin)); }
     REQUIRE(!Exchange(path,Packet({},false),5000));
     REQUIRE(!Exchange(path,Packet({},true),50));
     REQUIRE(Exchange(path,Packet(join,false),5000));

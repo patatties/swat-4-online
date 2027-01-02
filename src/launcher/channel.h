@@ -14,9 +14,11 @@ using std::string;
 enum class Status { ok, unreachable, integrity, state, io };
 enum class Origin { r2, github };
 using Paths=std::array<std::wstring,2>;
+// Trusted client constants for first migration, never read from the index.
+struct BridgePins { string version, launcher, dll, signer; };
 struct Asset { uint32_t size; string sha256; };
 struct Release {
-    string version, bodyHash;
+    string version, bodyHash, signer;
     uint64_t serial;
     std::array<Asset,2> assets;
     Origin origin = Origin::r2;
@@ -93,7 +95,7 @@ inline bool version(const string& text,Version& out){
     }
     return i==text.size();
 }
-inline std::optional<Release> parse(const string& wire,const string& key,const string& local){
+inline std::optional<Release> parse(const string& wire,const string& key,const string& local,bool stateOnly=false){
     if(wire.size()<=139 || wire.size()>65536 || wire.compare(0,10,"updates 1 ") || wire[138]!='\n') return {};
     string body=wire.substr(139);
     if(!SignatureOk(wire.substr(10,128),body.data(),body.size(),key)) return {};
@@ -110,7 +112,13 @@ inline std::optional<Release> parse(const string& wire,const string& key,const s
     if(!version(r.version,target) || target<Version{0,1,13} || !version(local,installed) || target<installed) return {};
     // Re-encode only validated digits and lowercase hex, never arbitrary strings.
     // Exact equality rejects duplicates, coercions, extraneous fields and trailing bytes.
-    string canonical=R"({"format":1,"repos":{"swat4-signed":{"latest":")"+r.version+R"(","releases":[{"assets":[)";
+    const auto& row=rows->a.front();
+    const bool legacy=stateOnly && j.Get("format") && j.Get("format")->n==1;
+    r.signer=row.GetStr("signer");
+    unsigned char tmpSigner[32];
+    if(!legacy && !Unhex(r.signer,32,tmpSigner)) return {};
+    string canonical=string(legacy?R"({"format":1,)":R"({"format":2,)")+R"("repos":{"swat4-signed":{"latest":")"+r.version+R"(","releases":[{)";
+    canonical+=R"("assets":[)";
     for(int i=0;i<2;++i){
         auto& item=a->a[i]; auto size=item.Get("size");
         auto& f=r.assets[i]; f.sha256=item.GetStr("sha256"); unsigned char tmp[32];
@@ -119,7 +127,9 @@ inline std::optional<Release> parse(const string& wire,const string& key,const s
         if(i) canonical+=',';
         canonical+=string(R"({"name":")")+names[i]+R"(","sha256":")"+f.sha256+R"(","size":)"+std::to_string(f.size)+"}";
     }
-    canonical+=R"(],"tag":"swat4-signed-v)"+r.version+R"(","version":")"+r.version+R"("}]}},"serial":)"+std::to_string(r.serial)+"}";
+    canonical+=']';
+    if(!legacy) canonical+=R"(,"signer":")"+r.signer+'"';
+    canonical+=R"(,"tag":"swat4-signed-v)"+r.version+R"(","version":")"+r.version+R"("}]}},"serial":)"+std::to_string(r.serial)+"}";
     r.bodyHash=sha(body);
     if(body!=canonical || r.bodyHash.empty()) return {};
     return r;
@@ -156,14 +166,14 @@ inline Status accept(const std::wstring& dir,const Release& r,const string& key,
     if(last){
         string data;
         if(!read(last.h,65536,data)) return Status::state;
-        auto prev=parse(data,key,"0.1.13");
+        auto prev=parse(data,key,"0.1.13",true);
         if(!prev) return Status::state;
         if(prev->serial==r.serial){
-            if(prev->bodyHash!=r.bodyHash || prev->version!=r.version) return Status::integrity;
+            if(r.signer.empty() || prev->signer!=r.signer || prev->bodyHash!=r.bodyHash || prev->version!=r.version) return Status::integrity;
             for(int i=0;i<2;++i) if(prev->assets[i].sha256!=r.assets[i].sha256 || prev->assets[i].size!=r.assets[i].size) return Status::integrity;
             return Status::ok;
         }
-        if(prev->serial>r.serial || !wire || !parse(*wire,key,prev->version)) return Status::integrity;
+        if(prev->version==r.version || prev->serial>r.serial || !wire || !parse(*wire,key,prev->version)) return Status::integrity;
         last.close();
     }else if(GetLastError()!=ERROR_FILE_NOT_FOUND || !wire) return Status::state;
     auto tmp=path+L".new";
@@ -184,18 +194,39 @@ template<class Get> inline Reply request(Get& get,Origin& origin,const string& r
     if(reply.status==Status::unreachable && !reply.bytes.empty()) return {Status::integrity,{}};
     return reply;
 }
-template<class Get> inline Result resolve(Get get,const string& key,const std::wstring& dir,const string& local){
+template<class Get> inline Result resolve(Get get,const string& key,const std::wstring& dir,const string& local,const BridgePins* bridge=nullptr){
+    Version installed{};
+    if(!version(local,installed) || (installed<Version{0,1,13} && !bridge)) return {Status::integrity,{}};
     Origin origin=Origin::r2;
     auto response=request(get,origin,"channels/swat4-signed/list.json","index/swat4-signed-list.json",65536);
     if(response.status!=Status::ok) return {response.status,{}};
     auto r=parse(response.bytes,key,local);
     if(!r) return {Status::integrity,{}};
+    if(bridge && (r->version!=bridge->version || r->signer!=bridge->signer ||
+                  r->assets[0].sha256!=bridge->launcher || r->assets[1].sha256!=bridge->dll))
+        return {Status::integrity,{}};
     r->origin=origin;
     auto st=accept(dir,*r,key,&response.bytes);
     return {st,st==Status::ok?r:std::nullopt};
 }
 
-inline constexpr char publisher[]="ec5b09cdb2877fa09b060985e8d0b4bdccf30d1287831afe86162a804e1aa9c4";
+inline constexpr char subjectDER[]="b2818d6a739b738ea9e65849be5299ddd6da232ccff23e3b41f7616d86af9eb2";
+inline bool policyOk(CRYPT_PROVIDER_SGNR* signer,CRYPT_PROVIDER_SGNR* stamp,const string& pin,const string& expectedSubject){
+    if(signer && !signer->dwError && signer->csCertChain && stamp && !stamp->dwError && stamp->csCertChain &&
+       stamp->pasCertChain[0].pCert && !stamp->pasCertChain[0].dwError){
+        auto cert=signer->pasCertChain[0].pCert;
+        const auto timeCert=stamp->pasCertChain[0].pCert;
+        const auto validChain=[](CRYPT_PROVIDER_SGNR* s){
+            return s->pChainContext && s->pChainContext->TrustStatus.dwErrorStatus==CERT_TRUST_NO_ERROR;
+        };
+        return cert && validChain(signer) && validChain(stamp) && !signer->pasCertChain[0].dwError &&
+           !CertVerifyTimeValidity(&signer->sftVerifyAsOf,cert->pCertInfo) &&
+           !CertVerifyTimeValidity(&signer->sftVerifyAsOf,timeCert->pCertInfo) &&
+           sha(string((const char*)cert->pCertInfo->Subject.pbData,cert->pCertInfo->Subject.cbData))==expectedSubject &&
+           pin.size()==64 && sha(string((const char*)cert->pbCertEncoded,cert->cbCertEncoded))==pin;
+    }
+    return false;
+}
 inline bool trusted(HANDLE f,const std::wstring& path,const string& pin){
     WINTRUST_FILE_INFO file{};file.cbStruct=sizeof(file);file.pcwszFilePath=path.c_str();file.hFile=f;
     WINTRUST_DATA data{};data.cbStruct=sizeof(data);data.dwUIChoice=WTD_UI_NONE;
@@ -207,11 +238,7 @@ inline bool trusted(HANDLE f,const std::wstring& path,const string& pin){
         auto provider=WTHelperProvDataFromStateData(data.hWVTStateData);
         auto signer=provider?WTHelperGetProvSignerFromChain(provider,0,FALSE,0):nullptr;
         auto stamp=signer && signer->csCounterSigners?WTHelperGetProvSignerFromChain(provider,0,TRUE,0):nullptr;
-        if(signer && !signer->dwError && signer->csCertChain && stamp && !stamp->dwError && stamp->csCertChain &&
-           stamp->pasCertChain[0].pCert && !stamp->pasCertChain[0].dwError){
-            auto cert=signer->pasCertChain[0].pCert;
-            ok=cert && pin.size()==64 && sha(string((const char*)cert->pbCertEncoded,cert->cbCertEncoded))==pin;
-        }
+        ok=policyOk(signer,stamp,pin,subjectDER);
     }
     data.dwStateAction=WTD_STATEACTION_CLOSE;WinVerifyTrust((HWND)INVALID_HANDLE_VALUE,&policy,&data);
     return ok;
@@ -241,7 +268,7 @@ template<class Get> inline Status fetch(Get get,const string& key,const std::wst
         if(!create(paths[i],reply.bytes)) return Status::io;
         ++cleanup.created;
     }
-    if(!verify(paths,r,publisher)) return Status::integrity;
+    if(!verify(paths,r,r.signer)) return Status::integrity;
     st=accept(dir,r,key,nullptr);
     if(st==Status::ok) cleanup.created=0;
     return st;
@@ -315,15 +342,13 @@ inline Reply http(const string& initial,size_t cap){
     return bad;
 }
 } // detail
-inline Result resolveChannel(const std::wstring& dir,const string& local){
-    detail::Version parsed;
-    if(!detail::version(local,parsed)) return {Status::integrity,{}};
-    return detail::resolve(detail::http,detail::kPublicKey,dir,local);
+inline Result resolveChannel(const std::wstring& dir,const string& local,const BridgePins* bridge=nullptr){
+    return detail::resolve(detail::http,detail::kPublicKey,dir,local,bridge);
 }
 inline Status checkPair(const std::wstring& dir,const Release& release,const Paths& paths){
     auto status=detail::accept(dir,release,detail::kPublicKey,nullptr);
     if(status!=Status::ok) return status;
-    return detail::verify(paths,release,detail::publisher)?Status::ok:Status::integrity;
+    return detail::verify(paths,release,release.signer)?Status::ok:Status::integrity;
 }
 inline Status fetchPair(const std::wstring& dir,const Release& release,const Paths& paths){
     return detail::fetch(detail::http,detail::kPublicKey,dir,release,paths);

@@ -29,7 +29,7 @@ struct Fixture {
         ++checks;
         auto status = sc::detail::accept(dir,r,key,nullptr);
         if (status != Status::ok) return status;
-        return sc::detail::verify(paths,r,sc::detail::publisher) ? Status::ok : Status::integrity;
+        return sc::detail::verify(paths,r,r.signer) ? Status::ok : Status::integrity;
     }
     Status fetch(const std::wstring& dir, const sc::Release& r, const sc::Paths& paths) {
         return sc::detail::fetch([&](const std::string& url, size_t) {
@@ -58,17 +58,20 @@ int main() {
     REQUIRE(!dir.empty() && dir == std::wstring(_wgetenv(L"LOCALAPPDATA")) + L"\\TwoFly\\swat4-signed");
     int seen = 0;
     auto receive = [&](const sc::Release& r, const sc::Paths& paths) {
-        if (r.version != "0.1.13" || paths[1] != util::Parent(paths[0])+L"\\swat4online.dll" ||
+        if (r.version != "0.1.15" || paths[1] != util::Parent(paths[0])+L"\\swat4online.dll" ||
             util::ReadTextFile(paths[0]) != f.exe || util::ReadTextFile(paths[1]) != f.dll) std::abort();
         ++seen;
     };
-    auto run = [&] { return update::Prepare(f,dir,exe,bin,"0.1.13",receive); };
+    auto run = [&] { return update::Prepare(f,dir,exe,bin,"0.1.15",receive); };
+    auto legacy = util::ReadTextFile(L"legacy");
+    REQUIRE(!legacy.empty() && !sc::detail::parse(legacy,f.key,"0.1.13"));
+    REQUIRE(util::WriteTextFile(dir+L"\\swat4-signed.state",legacy));
     REQUIRE(run() == Outcome::current && f.checks == 1 && !f.downloads);
     REQUIRE(util::FileExists(dir+L"\\swat4-signed.state"));
-    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.12",receive) == Outcome::staged && seen == 1);
-    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.12",receive,false) == Outcome::deferred && seen == 1);
+    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.13",receive) == Outcome::staged && seen == 1);
+    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.13",receive,false) == Outcome::deferred && seen == 1);
     REQUIRE(archive("stale"));
-    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.13",receive,false) == Outcome::blocked);
+    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.15",receive,false) == Outcome::blocked);
     const auto before = util::ReadTextFile(bin);
     REQUIRE(run() == Outcome::repair && seen == 2 && f.downloads == 4);
     REQUIRE(util::ReadTextFile(bin) == before);
@@ -89,5 +92,5 @@ int main() {
     { update::LaunchGuard guard; REQUIRE(!guard.acquire(exe,bin) && guard.needsRecovery()); }
     REQUIRE(RemoveDirectoryW((exe+L".tf-swat").c_str()));
     { update::LaunchGuard guard; REQUIRE(guard.acquire(exe,bin)); }
-    std::cout << "OK: shared state, active pair, stage only, stale archive/exe, short data, offline, invalid signature, lock, recovery\n";
+    std::cout << "OK: format 2, V1 state only, shared state, active pair, stage only, stale archive/exe, short data, offline, invalid signature, lock, recovery\n";
 }
