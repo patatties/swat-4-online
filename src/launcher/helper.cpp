@@ -3,6 +3,9 @@
 #include "../common/lan.h"
 #include <shlobj.h>
 #include <cstring>
+#include <set>
+#include <sddl.h>
+#include <aclapi.h>
 
 namespace helper {
 namespace {
@@ -110,11 +113,7 @@ struct HelperPin {
     std::string sha, leaf;
 };
 
-const HelperPin* ApprovedHelper() {
-    // No independently approved TwoFly variant or persistent helper floor yet.
-    // Remain disabled until BOTH are available in the trusted client.
-    return nullptr;
-}
+#include "helper-evidence.inc"
 
 bool ExactBytes(HANDLE file, const HelperPin& pin) {
     namespace trust = swat_channel::detail;
@@ -130,8 +129,6 @@ bool Authorized(Pins& pins, const wstring& path, const HelperPin& pin) {
 }
 
 wstring Verified(Pins& pins, const wstring& exe) {
-    const auto* pin = ApprovedHelper();
-    if (!pin) return {};
     HANDLE token = nullptr;
     TOKEN_ELEVATION elevation{};
     DWORD size = 0;
@@ -146,7 +143,8 @@ wstring Verified(Pins& pins, const wstring& exe) {
     if (!_wcsicmp(exe.substr(0,exe.find_last_of(L'\\')).c_str(),dir.c_str()) || !Registered(pins,dir,exe))
         return {};
     auto path = dir + L"\\TwoFly.exe";
-    return Authorized(pins,path,*pin) ? path : wstring{};
+    auto pin = ApprovedHelper(pins,dir+L"\\swat4-signed\\helper-v1",swat_channel::detail::kPublicKey);
+    return pin && Authorized(pins,path,*pin) ? path : wstring{};
 }
 
 struct Attributes {

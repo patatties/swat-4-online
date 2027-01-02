@@ -29,6 +29,25 @@ int wmain(int argc, wchar_t** argv) {
         std::ofstream("resumed") << "ok";
         return 0;
     }
+    if (argc == 2 && wstring(argv[1]) == L"evidence") {
+        wchar_t cwd[MAX_PATH]{};
+        REQUIRE(GetCurrentDirectoryW(MAX_PATH,cwd) < MAX_PATH);
+        std::string key;
+        std::ifstream("pub") >> key;
+        REQUIRE(key.size() == 128);
+        Pins pins;
+        auto base = wstring(cwd) + L"\\helper-v1";
+        Pins production;
+        REQUIRE(!ApprovedHelper(production,base,swat_channel::detail::kPublicKey));
+        auto pin = ApprovedHelper(pins,base,key);
+        if (!pin) return 7;
+        REQUIRE(pin->role == "TwoFly:TF-SWAT-H1" && pin->leaf == std::string(64,'a'));
+        REQUIRE(!DeleteFileW((base+L"\\incoming\\list.json").c_str()));
+        REQUIRE(!DeleteFileW((base+L"\\incoming\\twofly-manifest.txt").c_str()));
+        Pins contender;
+        REQUIRE(!ApprovedHelper(contender,base,key));
+        return 0;
+    }
     REQUIRE(argc == 1);
     wchar_t path[MAX_PATH]{};
     REQUIRE(GetModuleFileNameW(nullptr,path,MAX_PATH) < MAX_PATH);
@@ -57,7 +76,7 @@ int wmain(int argc, wchar_t** argv) {
     { Pins p; REQUIRE(!Registered(p,dir,game)); }
     namespace trust = swat_channel::detail;
     constexpr char fixtureLeaf[] = "ec5b09cdb2877fa09b060985e8d0b4bdccf30d1287831afe86162a804e1aa9c4";
-    REQUIRE(!ApprovedHelper());
+
     { Pins p; auto file = p.file(path); REQUIRE(file && !trust::trusted(file,path,fixtureLeaf) && Marker(path)); }
     auto other = dir + L"\\publisher.dll";
     { Pins p; auto file = p.file(other); REQUIRE(file && trust::trusted(file,other,fixtureLeaf));
