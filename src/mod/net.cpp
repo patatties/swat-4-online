@@ -104,7 +104,7 @@ std::string Status(const std::string& data) {
         return v.empty() || v.size() > 2 || v[0] == '0' || v.find_first_not_of("0123456789") != v.npos ? 0 : std::stoi(v);
     };
     int n = number(count), max = number(slots);
-    if (!n || n >= max || max > (lan.mode == "coop" ? 5 : 16)) return {};
+    if (!n || n > max || max > (lan.mode == "coop" ? 5 : 16)) return {};
     return "\xff\xff\xff\xffinfoResponse\n\\challenge\\party\\clients\\" + count + "\\sv_maxclients\\" + slots +
            "\\isPrivate\\0\\gamename\\" + lan.edition + "\\protocol\\1\\mapname\\" + lan.map +
            "\\gametype\\" + lan.mode + "\\listening\\1";

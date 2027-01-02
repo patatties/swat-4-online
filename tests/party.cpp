@@ -46,6 +46,7 @@ std::string receive(SOCKET s, sockaddr_in& from) {
     int n = net::hkRecvfrom(s, b, sizeof b, 0, (sockaddr*)&from, &len);
     return n > 0 ? std::string(b, n) : "";
 }
+int missingStatus = 0;
 int exercise(bool tss, const std::string& mode, const std::string& native) {
     auto client = bound(0), guest = bound(0, 0x7f5a0002), game = bound(10480), browser = bound(10481);
     CHECK(client != INVALID_SOCKET && game != INVALID_SOCKET && guest != INVALID_SOCKET && browser != INVALID_SOCKET);
@@ -63,31 +64,38 @@ int exercise(bool tss, const std::string& mode, const std::string& native) {
     CHECK(game != INVALID_SOCKET && browser != INVALID_SOCKET);
     CHECK(send(client, target, ask + "!") > 0 && receive(game, src) == ask + "!");
     CHECK(send(client, local(10481), ask) > 0 && receive(browser, src) == ask);
-    for (auto count : {"1", "2", "full", "private", "bad", "stopped"}) {
+    const std::string slots = mode == "coop" ? "5" : "16";
+    struct Case { std::string count; bool visible; bool password = false, truncated = false, stopped = false; };
+    for (const Case& c : {Case{"1", true}, Case{slots, true}, Case{"2", true},
+                          Case{mode == "coop" ? "6" : "17", false}, Case{"0", false}, Case{"x", false},
+                          Case{slots, false, true}, Case{slots, false, false, true}, Case{slots, false, false, false, true}}) {
         CHECK(send(client, target, ask) > 0 && receive(game, src).empty());
         auto query = receive(browser, src);
         CHECK(query.size() == 15 && query.substr(0, 3) == std::string("\xfe\xfd\0", 3));
         CHECK(query.substr(7) == std::string("\5\4\10\12\23\6\0\0", 8));
         CHECK(ntohs(src.sin_port) == 10480);
-        std::string slots = mode == "coop" ? "5" : "16", n = count;
-        bool open = n == "1" || n == "2";
         std::string result = std::string(1, '\0') + query.substr(3, 4) + "10480" + '\0' +
-            (open ? n : n == "full" ? slots : "1") + '\0' + slots + '\0' + (n == "private" ? "1" : "0") + '\0' + native + '\0';
-        if (n == "bad") result.pop_back();
-        if (n == "stopped") {
+            c.count + '\0' + slots + '\0' + (c.password ? "1" : "0") + '\0' + native + '\0';
+        if (c.truncated) result.pop_back();
+        if (c.stopped) {
             if (tss) net::LeaveLan();
             else net::hkClosesocket(game);
         }
         CHECK(send(browser, src, result) == int(result.size()));
         auto answer = receive(client, src);
-        if (!open) { CHECK(answer.empty()); continue; }
+        if (!c.visible) { CHECK(answer.empty()); continue; }
+        if (answer.empty()) {
+            std::printf("FAIL %s %s missing %s/%s status\n", tss ? "TSS" : "Original", mode.c_str(), c.count.c_str(), slots.c_str());
+            ++missingStatus;
+            continue;
+        }
         CHECK(ntohs(src.sin_port) == 10480 && src.sin_addr.s_addr == target.sin_addr.s_addr);
-        CHECK(answer == "\xff\xff\xff\xffinfoResponse\n\\challenge\\party\\clients\\" + n + "\\sv_maxclients\\" + slots +
+        CHECK(answer == "\xff\xff\xff\xffinfoResponse\n\\challenge\\party\\clients\\" + c.count + "\\sv_maxclients\\" + slots +
               "\\isPrivate\\0\\gamename\\" + (tss ? "tss" : "swat4") + "\\protocol\\1\\mapname\\FoodWall\\gametype\\" + mode + "\\listening\\1");
     }
     if (tss) net::hkClosesocket(game);
     for (auto s : {browser, client, guest}) net::hkClosesocket(s);
-    std::printf("%s %s UDP passed\n", tss ? "TSS" : "Original", mode.c_str());
+    std::printf("%s %s UDP checked\n", tss ? "TSS" : "Original", mode.c_str());
     return 0;
 }
 }  // namespace
@@ -129,4 +137,5 @@ int main() {
         CHECK(!exercise(tss, "vip", "VIP Escort"));
     }
     WSACleanup();
+    CHECK(missingStatus == 0);
 }
