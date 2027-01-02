@@ -111,7 +111,11 @@ bool Relative(const wchar_t* path, std::wstring* rel) {
 
 std::string DatKey(const std::wstring& rel) { return dat::NormalisePath(util::Narrow(rel)); }
 
-std::wstring HomePath(const std::wstring& rel) { return rel.empty() ? g_home : g_home + L"\\" + rel; }
+std::wstring hostRel, hostFile;
+std::wstring HomePath(const std::wstring& rel) {
+    if (!hostRel.empty() && !_wcsicmp(rel.c_str(), hostRel.c_str())) return hostFile;
+    return rel.empty() ? g_home : g_home + L"\\" + rel;
+}
 std::wstring BasePath(const std::wstring& rel) { return rel.empty() ? g_base : g_base + L"\\" + rel; }
 
 DWORD RealAttr(const std::wstring& p) { return oGetFileAttributesW(p.c_str()); }
@@ -670,6 +674,11 @@ bool Hook(const wchar_t* module, const char* name, T detour, T* original) {
 }
 
 }  // namespace
+
+void HostSettings(const std::wstring& rel, const std::wstring& file) {
+    hostRel = rel;
+    hostFile = file;
+}
 
 bool Install(const std::wstring& baseDir, const std::wstring& homeDir, const std::wstring& datPath) {
     g_base = baseDir;

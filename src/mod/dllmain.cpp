@@ -13,6 +13,7 @@
 #include "d3d.h"
 #include "display.h"
 #include "engine.h"
+#include "host.h"
 #include "net.h"
 #include "registry.h"
 #include "steam.h"
@@ -43,7 +44,7 @@ bool Init(HMODULE self) {
     wchar_t test[8] = {};
     const bool testing = GetEnvironmentVariableW(L"SWAT4ONLINE_TESTMODE", test, 8) && test[0] == L'1';
     if (testing && !EnableTestMode(home)) return false;
-    engine::Install();
+    const bool engineReady = engine::Install();
     display::Install();
     borderless::Install();
     audio::Install();
@@ -51,6 +52,13 @@ bool Init(HMODULE self) {
     if (!d3d::Install(testing, bin) && testing) return false;
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;
     display::PrepareSettings(baseDir, home);
+    std::wstring map;
+    if (!host::Prepare(baseDir, home, map)) return false;
+    if (!map.empty()) {
+        if (!engineReady) return false;
+        engine::Command(L"open " + map + L"?Name=Host?listen");
+        return true;  // A direct LAN host must never advertise a public Steam lobby.
+    }
     // Steam needs a finished process start, so it gets its own thread.
     CreateThread(nullptr, 0, StartSteam, new std::wstring(baseDir), 0, nullptr);
     return true;

@@ -52,7 +52,9 @@ Wil je alles in een enkele exe, zonder `.bin`? Voeg ze samen met `"SWAT 4.exe" -
 - De launcher kijkt bij het starten naar de nieuwste release en werkt zichzelf en de mod bij. Een exe zonder `.bin` laat dat over aan een kleine kopie van de launcher in `Documenten\My Games\SWAT 4\update`, want een draaiende exe kan zichzelf niet wijzigen.
 
 - Steam loopt via Spacewar (AppID 480). Elke Steam-speler krijgt een virtueel adres (127.77.x.y), zodat Steam-spellen gewoon in de LAN-lijst van Join Game staan.
-- Wie een LAN-spel host terwijl Steam draait, maakt ook een openbare Steam-lobby. Zet een wachtwoord op het spel om het besloten te houden.
+- Wie via het spelmenu een LAN-spel host terwijl Steam draait, maakt ook een openbare Steam-lobby. Zet een wachtwoord op het spel om het besloten te houden.
+- Vanaf 0.1.11 opent `--original --host-lan coop FoodWall 0 900 5 1` rechtstreeks de LAN-briefing, **zonder Steam of wachtwoord**. Voor de uitbreiding: `--tss --host-lan barricade FoodWall 1 900 5 1 1`.
+  Na `--host-lan`: speltype (`coop`, `barricade`, `vip`, `rapid`), gezamenlijke kaartnaam zonder `SP-` of `MP-`, schade aan teamgenoten (`0`, `0.5`, `1`), seconden per ronde (`0`, `300`, `600`, `900`, `1800`), rondes (`1`, `3`, `5`, `10`), teamnamen (`0` of `1`) en alleen bij PvP respawn (`0` of `1`). Deze start gebruikt een afzonderlijke `TwoFlyLAN.ini` voor de gekozen editie, niet de eigen kaartrotatie.
 - Het versienummer staat rechtsonder in de menu's.
 
 ### Beeld

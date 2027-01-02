@@ -3,6 +3,7 @@
 #include <string>
 
 namespace vfs {
+void HostSettings(const std::wstring& rel, const std::wstring& file);
 
 // baseDir: the folder the game runs from (MyGames\cache).
 // homeDir: where every write goes (MyGames).
