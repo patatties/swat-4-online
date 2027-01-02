@@ -53,9 +53,16 @@ bool Init(HMODULE self) {
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) return false;
     display::PrepareSettings(baseDir, home);
     std::wstring map;
-    if (!host::Prepare(baseDir, home, map)) return false;
+    std::string join, gameType;
+    if (!host::Prepare(baseDir, home, map, join, gameType)) return false;
+    if (!join.empty()) {
+        if (!engineReady) return false;
+        engine::Join(join);  // queued until Pump has a usable engine and log
+        return true;
+    }
     if (!map.empty()) {
         if (!engineReady) return false;
+        net::LanHost(host::Expansion(), util::Narrow(map.substr(3)), gameType);
         engine::Command(L"open " + map + L"?Name=Host?listen");
         return true;  // A direct LAN host must never advertise a public Steam lobby.
     }

@@ -39,3 +39,7 @@ target_link_libraries(mod PRIVATE common minhook d3d9 ws2_32 gdi32 shell32 shlwa
 
 add_executable(probe EXCLUDE_FROM_ALL tests/probe.cpp)
 target_link_libraries(probe PRIVATE advapi32)
+
+# Loopback only: real hook functions with a stand-in for the native LAN browser and engine Exec.
+add_executable(party-contract EXCLUDE_FROM_ALL tests/party.cpp)
+target_link_libraries(party-contract PRIVATE ws2_32)

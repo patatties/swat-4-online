@@ -51,6 +51,80 @@ struct Socket {
 std::mutex g_sockLock;
 std::unordered_map<SOCKET, Socket> g_socks;  // bound UDP sockets
 
+// Guarded by g_sockLock. Only a validated --host-lan launch arms this,
+// and only until the original listen socket closes or returns to the menu.
+struct LanSession {
+    std::string edition, map, mode;
+    SOCKET game = INVALID_SOCKET, query = INVALID_SOCKET;
+    sockaddr_in asker{};
+    ULONGLONG deadline = 0;
+};
+LanSession lan;
+uint32_t serial = 0;
+
+// Ask the game's own browser for live state, not the configured player cap
+// or a count of recent UDP senders. QR2 selective server keys from the SDK's
+// SwatGameSpyManager: hostport, numplayers, maxplayers, password, gametype.
+// Never ask for player data. No extra listener or arbitrary packet forwarding.
+bool AskLan(SOCKET s, const sockaddr_in& from) {
+    if (from.sin_family != AF_INET || from.sin_addr.s_addr != htonl(INADDR_LOOPBACK) ||
+        ntohs(from.sin_port) < 1024 || ntohs(from.sin_port) == 10480 || ntohs(from.sin_port) == 10481) return false;
+    std::lock_guard<std::mutex> lock(g_sockLock);
+    if (lan.game != s || lan.edition.empty()) return false;
+    if (lan.query == INVALID_SOCKET || GetTickCount64() < lan.deadline) return true;
+    char request[] = "\xfe\xfd\0....\5\4\10\12\23\6\0\0";
+    ++serial;
+    std::memcpy(request + 3, &serial, 4);
+    auto dest = from;
+    dest.sin_port = htons(10481);
+    if (oSendto(s, request, sizeof(request) - 1, 0, reinterpret_cast<sockaddr*>(&dest), sizeof dest) > 0) {
+        lan.asker = from;
+        lan.deadline = GetTickCount64() + 600;
+    }
+    return true;
+}
+
+std::string Status(const std::string& data) {
+    size_t pos = 5;
+    auto field = [&]() -> std::string {
+        auto end = data.find('\0', pos);
+        if (end == data.npos) return {};
+        auto value = data.substr(pos, end - pos);
+        pos = end + 1;
+        return value;
+    };
+    if (field() != "10480") return {};
+    const auto count = field(), slots = field();
+    if (field() != "0") return {};
+    const auto type = field();
+    const char* mode = type == "CO-OP" ? "coop" : type == "Barricaded Suspects" ? "barricade" :
+                       type == "Rapid Deployment" ? "rapid" : type == "VIP Escort" ? "vip" : "";
+    if (pos != data.size() || lan.mode != mode) return {};
+    auto number = [](const std::string& v) {
+        return v.empty() || v.size() > 2 || v[0] == '0' || v.find_first_not_of("0123456789") != v.npos ? 0 : std::stoi(v);
+    };
+    int n = number(count), max = number(slots);
+    if (!n || n >= max || max > (lan.mode == "coop" ? 5 : 16)) return {};
+    return "\xff\xff\xff\xffinfoResponse\n\\challenge\\party\\clients\\" + count + "\\sv_maxclients\\" + slots +
+           "\\isPrivate\\0\\gamename\\" + lan.edition + "\\protocol\\1\\mapname\\" + lan.map +
+           "\\gametype\\" + lan.mode + "\\listening\\1";
+}
+
+// Consume only our own query's reply at the point where the game sends it.
+// A forged inbound datagram, even on loopback, cannot publish a match.
+bool BrowserReply(SOCKET s, const char* buf, int len) {
+    std::lock_guard<std::mutex> lock(g_sockLock);
+    if (s != lan.query || !lan.deadline || len < 5 || buf[0] || std::memcmp(buf + 1, &serial, 4)) return false;
+    const bool fresh = GetTickCount64() <= lan.deadline;
+    lan.deadline = 0;
+    if (fresh && len <= 128 && lan.game != INVALID_SOCKET) {
+        auto answer = Status(std::string(buf, len));
+        if (!answer.empty())
+            oSendto(lan.game, answer.data(), int(answer.size()), 0, reinterpret_cast<sockaddr*>(&lan.asker), sizeof lan.asker);
+    }
+    return true;
+}
+
 std::mutex g_mapLock;
 std::unordered_map<uint64_t, uint32_t> g_ipBySteam;
 std::unordered_map<uint32_t, uint64_t> g_steamByIp;
@@ -77,6 +151,10 @@ uint16_t Track(SOCKET s, bool explicitPort) {
     Socket& k = g_socks[s];
     k.port = port;
     k.server = explicitPort && port >= kFirstGamePort;
+    if (k.server && !lan.edition.empty()) {
+        if (port == 10480 && lan.game == INVALID_SOCKET) lan.game = s;
+        if (port == 10481 && lan.query == INVALID_SOCKET) lan.query = s;
+    }
     if (explicitPort) util::Log(L"mod", "net: poort " + std::to_string(port) + " open");
     return port;
 }
@@ -111,6 +189,7 @@ int WSAAPI hkSendto(SOCKET s, const char* buf, int len, int flags, const sockadd
     const auto* in = reinterpret_cast<const sockaddr_in*>(to);
     const uint32_t ip = ntohl(in->sin_addr.s_addr);
     const uint16_t port = ntohs(in->sin_port);
+    if (ip == INADDR_LOOPBACK && port == 10480 && buf && BrowserReply(s, buf, len)) return len;
     if (IsVirtual(ip)) {
         uint64_t sid = 0;
         {
@@ -161,7 +240,16 @@ bool Pending(SOCKET s) {
 
 int Receive(decltype(&::recvfrom) original, SOCKET s, char* buf, int len, int flags, sockaddr* from, int* fromlen) {
     Packet p;
-    if ((flags & MSG_PEEK) || !Pop(s, &p)) return original(s, buf, len, flags, from, fromlen);
+    if ((flags & MSG_PEEK) || !Pop(s, &p)) {
+        int n = original(s, buf, len, flags, from, fromlen);
+        constexpr char ask[] = "\xff\xff\xff\xffgetinfo party";
+        if (!flags && n == sizeof(ask) - 1 && from && fromlen && *fromlen >= int(sizeof(sockaddr_in)) &&
+            !std::memcmp(buf, ask, sizeof(ask) - 1) && AskLan(s, *reinterpret_cast<sockaddr_in*>(from))) {
+            WSASetLastError(WSAEWOULDBLOCK);
+            return SOCKET_ERROR;
+        }
+        return n;
+    }
     int n = static_cast<int>(p.data.size());
     if (n > len) n = len;
     if (n) std::memcpy(buf, p.data.data(), static_cast<size_t>(n));
@@ -198,6 +286,8 @@ int WSAAPI hkSelect(int nfds, fd_set* rd, fd_set* wr, fd_set* ex, const timeval*
 int WSAAPI hkClosesocket(SOCKET s) {
     {
         std::lock_guard<std::mutex> lock(g_sockLock);
+        if (s == lan.game) lan = {};
+        if (s == lan.query) { lan.query = INVALID_SOCKET; lan.deadline = 0; }
         g_socks.erase(s);
     }
     return oClosesocket(s);
@@ -229,6 +319,16 @@ bool Install(bool loopbackOnly) {
             util::Log(L"mod", std::string("net: wsock32!") + n + " wordt niet doorgestuurd en is niet gehookt");
     }
     return ok;
+}
+
+void LanHost(bool tss, const std::string& map, const std::string& mode) {
+    std::lock_guard<std::mutex> lock(g_sockLock);
+    lan = {tss ? "tss" : "swat4", map, mode};
+}
+
+void LeaveLan() {
+    std::lock_guard<std::mutex> lock(g_sockLock);
+    if (lan.game != INVALID_SOCKET) lan = {};
 }
 
 bool Hosting() {

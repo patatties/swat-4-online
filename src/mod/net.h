@@ -13,6 +13,9 @@ bool Install(bool loopbackOnly);
 // True while this game runs a multiplayer server; false as soon as it stops.
 bool Hosting();
 
+void LanHost(bool tss, const std::string& map, const std::string& mode);
+void LeaveLan();
+
 // Virtual IPv4 address (host byte order) for a Steam user, assigned on first use.
 uint32_t VirtualIpFor(uint64_t steamId);
 std::string VirtualAddress(uint64_t steamId);

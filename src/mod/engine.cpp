@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "net.h"
 
 #include <windows.h>
 
@@ -38,6 +39,7 @@ void* __fastcall hkLoadMap(void* self, void* edx, const FURL* url, void* pending
     const std::wstring map = url && url->map.num > 0 ? url->map.data : L"";
     // The menu level and the small level that is always loaded first.
     g_inMenu = _wcsnicmp(map.c_str(), L"swat_splashscene", 16) == 0 || _wcsnicmp(map.c_str(), L"entry", 5) == 0;
+    if (g_inMenu) net::LeaveLan();
     util::Log(L"mod", "level: " + util::Narrow(map));
     return oLoadMap(self, edx, url, pending, travel, error);
 }
@@ -81,7 +83,7 @@ void Pump() {
         if (g_command.empty() || !g_exec || !*g_log) return;
         command.swap(g_command);
     }
-    util::Log(L"mod", "engine: " + util::Narrow(command));
+    util::Log(L"mod", command.rfind(L"open 127.", 0) == 0 ? "engine: join" : "engine: " + util::Narrow(command));
     oExec(g_exec, nullptr, command.c_str(), *g_log);
 }
 

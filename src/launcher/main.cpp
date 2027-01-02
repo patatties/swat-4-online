@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../common/dat.h"
+#include "../common/lan.h"
 #include "../common/util.h"
 #include "../mod/testmode.h"
 #include "brand.h"
@@ -439,7 +440,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    {
+    if (!lan::Launcher(args)) return 2;
+    if (args.size() == 3 && args[1] == L"--join-lan") {
+        util::Log(L"launcher", "LAN JOIN");
+    } else {
         std::string argLog;
         for (const std::wstring& a : args) argLog += (argLog.empty() ? "" : " ") + util::Narrow(a);
         util::Log(L"launcher", std::string("start, versie ") + SWAT4ONLINE_VERSION +
