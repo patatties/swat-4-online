@@ -1,0 +1,67 @@
+// Disposable, isolated working directory only. IPC stand-in is this very test,
+// never the registered helper. No discovery, resolver or transaction calls.
+#include "../src/launcher/helper.cpp"
+#include <fstream>
+#include <iostream>
+#define REQUIRE(x) do { if (!(x)) { std::cerr << "failed line " << __LINE__ << '\n'; return 1; } } while (0)
+using namespace helper;
+
+int wmain(int argc, wchar_t** argv) {
+    Args join{L"--debug",L"--tss",L"--join-lan",L"127.0.0.1:4567"};
+    if (argc == 6 && wstring(argv[1]) == L"--swat4-handoff-v1") {
+        auto h = [&](int i) { return reinterpret_cast<HANDLE>(uintptr_t(std::stoull(argv[i]))); };
+        REQUIRE(GetProcessId(h(2)) && !GetEnvironmentVariableW(L"SWAT4ONLINE_HOME",nullptr,0));
+        wchar_t buf[513]; DWORD n = 0;
+        REQUIRE(ReadFile(h(3),buf,sizeof(buf),&n,nullptr) && n <= 1024 && !(n%2));
+        wstring got(buf,n/2);
+        REQUIRE(!ReadFile(h(3),buf,sizeof(buf),&n,nullptr) && GetLastError() == ERROR_BROKEN_PIPE);
+        if (got == Packet({},false)) return 4; // refuse
+        if (got == Packet({},true)) {
+            Sleep(300);
+            REQUIRE(SetEvent(h(4)) && WaitForSingleObject(h(5),300) == WAIT_TIMEOUT);
+            std::ofstream("inert") << "ok";
+            return 0;
+        }
+        REQUIRE(got == Packet(join,false) && SetEvent(h(4)));
+        REQUIRE(WaitForSingleObject(h(5),5000) == WAIT_OBJECT_0 && WaitForSingleObject(h(2),5000) == WAIT_OBJECT_0);
+        DWORD rc = 1;
+        REQUIRE(GetExitCodeProcess(h(2),&rc) && !rc);
+        std::ofstream("resumed") << "ok";
+        return 0;
+    }
+    REQUIRE(argc == 1);
+    wchar_t path[MAX_PATH]{};
+    REQUIRE(GetModuleFileNameW(nullptr,path,MAX_PATH) < MAX_PATH);
+    auto dir = wstring(path).substr(0,wstring(path).find_last_of(L'\\'));
+    auto game = dir + L"\\SWAT 4.exe";
+    for (auto ed : {L"--original",L"--tss"}) {
+        REQUIRE(Allowed({ed,L"--host-lan",L"coop",L"FoodWall",L"0",L"900",L"5",L"1"}));
+        REQUIRE(Allowed({ed,L"--join-lan",L"127.0.0.1:1024"}));
+        REQUIRE(!Allowed({ed,L"--join-lan",L"127.0.0.1:1024?extra"}));
+        REQUIRE(!Allowed({ed,L"--host-lan",L"coop",L"..",L"0",L"900",L"5",L"1"}));
+        REQUIRE(!Allowed({ed,L"--no-update"}));
+    }
+    REQUIRE(!Allowed({L"--debug",L"--debug"}) && !Allowed({L"--apply-update"}));
+    constexpr wchar_t expected[] = L"TF-SWAT-H1\0update\0--debug\0--tss\0--join-lan\0" L"127.0.0.1:4567";
+    REQUIRE(Packet(join,false) == wstring(expected,_countof(expected)));
+    REQUIRE(GetFileAttributesW(L"SWAT 4.exe") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+    REQUIRE(CreateDirectoryW(L"swat4-signed",nullptr));
+    std::ofstream("SWAT 4.exe") << "dummy";
+    { Pins p; REQUIRE(!Registered(p,dir,game)); }
+    auto reg = [&](wstring v) { std::ofstream("swat4-signed/managed-v1",std::ios::binary).write((char*)v.data(),v.size()*2); };
+    reg(game+L'\0');
+    { Pins p; REQUIRE(!Registered(p,dir,game)); }
+    reg(game);
+    { Pins p; REQUIRE(Registered(p,dir,game)); REQUIRE(!DeleteFileW(L"swat4-signed/managed-v1")); }
+    REQUIRE(CreateHardLinkW(L"alias",L"SWAT 4.exe",nullptr));
+    { Pins p; REQUIRE(!Registered(p,dir,game)); }
+    namespace trust = swat_channel::detail;
+    { Pins p; auto file = p.file(path); REQUIRE(file && !trust::trusted(file,path,trust::publisher) && Marker(path)); }
+    auto other = dir + L"\\publisher.dll";
+    { Pins p; auto file = p.file(other); REQUIRE(file && trust::trusted(file,other,trust::publisher));
+      REQUIRE(!trust::trusted(file,other,std::string(64,'0')) && !Marker(other)); }
+    REQUIRE(!Exchange(path,Packet({},false),5000));
+    REQUIRE(!Exchange(path,Packet({},true),50));
+    REQUIRE(Exchange(path,Packet(join,false),5000));
+    std::cout << "OK: grammar, registration, pins, publisher, marker, refusal, timeout, delegation\n";
+}

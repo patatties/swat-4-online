@@ -66,7 +66,9 @@ int main() {
     REQUIRE(run() == Outcome::current && f.checks == 1 && !f.downloads);
     REQUIRE(util::FileExists(dir+L"\\swat4-signed.state"));
     REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.12",receive) == Outcome::staged && seen == 1);
+    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.12",receive,false) == Outcome::deferred && seen == 1);
     REQUIRE(archive("stale"));
+    REQUIRE(update::Prepare(f,dir,exe,bin,"0.1.13",receive,false) == Outcome::blocked);
     const auto before = util::ReadTextFile(bin);
     REQUIRE(run() == Outcome::repair && seen == 2 && f.downloads == 4);
     REQUIRE(util::ReadTextFile(bin) == before);
@@ -81,10 +83,10 @@ int main() {
     f.list.back() ^= 1;
     REQUIRE(run() == Outcome::blocked && seen == 3);
     REQUIRE(util::WriteTextFile(exe+L".tf-swat.lock", "occupied"));
-    { update::LaunchGuard guard; REQUIRE(!guard.acquire(exe,bin)); }
+    { update::LaunchGuard guard; REQUIRE(!guard.acquire(exe,bin) && !guard.needsRecovery()); }
     REQUIRE(DeleteFileW((exe+L".tf-swat.lock").c_str()));
     REQUIRE(CreateDirectoryW((exe+L".tf-swat").c_str(),nullptr));
-    { update::LaunchGuard guard; REQUIRE(!guard.acquire(exe,bin)); }
+    { update::LaunchGuard guard; REQUIRE(!guard.acquire(exe,bin) && guard.needsRecovery()); }
     REQUIRE(RemoveDirectoryW((exe+L".tf-swat").c_str()));
     { update::LaunchGuard guard; REQUIRE(guard.acquire(exe,bin)); }
     std::cout << "OK: shared state, active pair, stage only, stale archive/exe, short data, offline, invalid signature, lock, recovery\n";

@@ -394,6 +394,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::vector<std::wstring> args(argv + 1, argv + argc);
     LocalFree(argv);
+    const auto originalArgs = args;
     if (!args.empty() && args[0] == L"--debug") {
         SetEnvironmentVariableW(L"SWAT4ONLINE_DEBUG", L"1");
         args.erase(args.begin());
@@ -452,14 +453,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const bool handoff = (GetEnvironmentVariableW(L"SWAT4ONLINE_FALLBACK", nullptr, 0) ||
                                    GetEnvironmentVariableW(L"SWAT4ONLINE_DAT", nullptr, 0));
     if (pinned && handoff) return 1;
-    if (args.size() == 3 && args[1] == L"--join-lan") {
-        util::Log(L"launcher", "LAN JOIN");
-    } else {
-        std::string argLog;
-        for (const std::wstring& a : args) argLog += (argLog.empty() ? "" : " ") + util::Narrow(a);
-        util::Log(L"launcher", std::string("start, versie ") + SWAT4ONLINE_VERSION +
-                                   (argLog.empty() ? "" : ", args: " + argLog));
-    }
+    util::Log(L"launcher", "start, versie " SWAT4ONLINE_VERSION);
     // Never start a cached launcher from a writable plan. The only inherited
     // offline handoff we accept is the paired one validated again in Launch.
     std::wstring exe = util::ModulePath(nullptr);
@@ -470,15 +464,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!n || n >= MAX_PATH) return 1;
         exe = target;
     }
+    const bool ordinary = !pinned && !handoff && !EnvOn(L"SWAT4ONLINE_NOUPDATE");
     update::LaunchGuard guard;
     if (!guard.acquire(exe,handoff ? BinPath() : SiblingBin())) {
+        if (ordinary && guard.needsRecovery() && helper::Request(exe,originalArgs,true)) return 0;
         Fail(L"Installatie in gebruik of herstel nodig. Open SWAT 4 in TwoFly.");
         return 1;
     }
-    if (!pinned && !handoff && !EnvOn(L"SWAT4ONLINE_NOUPDATE") && !IsSingle() &&
-        !update::Check(exe,SiblingBin())) {
-        Fail(L"Controle van de SWAT 4-update mislukt. De installatie is niet gewijzigd.");
-        return 1;
+    if (ordinary && !IsSingle()) {
+        auto decision = update::Check(exe,SiblingBin(),originalArgs,guard);
+        if (decision == update::Decision::delegated) return 0;
+        if (decision == update::Decision::blocked) {
+            Fail(L"Controle van de SWAT 4-update mislukt. De installatie is niet gewijzigd.");
+            return 1;
+        }
     }
 
     const auto edition = args.empty() ? L"" : args.front();

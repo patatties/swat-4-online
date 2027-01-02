@@ -109,13 +109,13 @@ struct Channel {
     }
 };
 
-enum class Outcome { offline, current, staged, repair, blocked };
+enum class Outcome { offline, current, deferred, staged, repair, blocked };
 
 // The callback borrows the pair only while both verified files remain pinned.
 // It cannot declare success: activation requires a separate, recoverable helper.
 template<class Api, class Receive>
 Outcome Prepare(Api& api, const std::wstring& state, const std::wstring& exe, const std::wstring& bin,
-                const std::string& local, Receive receive) {
+                const std::string& local, Receive receive, bool canStage = true) {
     if (state.empty()) return Outcome::blocked;
     auto result = api.resolve(state,local);
     if (result.status == Status::unreachable) return Outcome::offline;
@@ -131,6 +131,7 @@ Outcome Prepare(Api& api, const std::wstring& state, const std::wstring& exe, co
         if (status == Status::ok) return Outcome::current;
         if (status != Status::integrity) return Outcome::blocked;
     }
+    if (!canStage) return repair ? Outcome::blocked : Outcome::deferred;
     Scratch stage;
     if (!stage.create(util::Parent(exe))) return Outcome::blocked;
     auto status = api.fetch(state,target,stage.files);
@@ -161,17 +162,26 @@ bool LaunchGuard::acquire(const std::wstring& exe, const std::wstring& bin) {
         bin_ = CreateFileW(bin.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         if (exe_ == INVALID_HANDLE_VALUE || bin_ == INVALID_HANDLE_VALUE || !Absent(lock)) return false;
     }
-    return Absent(journal);
+    if (Absent(journal)) return true;
+    DWORD attr = GetFileAttributesW(journal.c_str());
+    recovery_ = ownsLock() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) &&
+                !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
+    return false;
 }
 
-bool Check(const std::wstring& exe, const std::wstring& bin) {
+Decision Check(const std::wstring& exe, const std::wstring& bin, const helper::Args& args, const LaunchGuard& guard) {
     Channel channel;
+    bool delegated = false;
     auto result = Prepare(channel,StateDir(),exe,bin,SWAT4ONLINE_VERSION,
-        [](const sc::Release& release,const sc::Paths&) {
-            util::Log(L"update", "paar gecontroleerd voor " + release.version + "; niet geïnstalleerd (transactie vereist)");
-        });
-    if (result == Outcome::blocked || result == Outcome::repair) return false;
-    return true; // Offline or a pending newer release: only run the existing pair.
+        [&](const sc::Release&,const sc::Paths&) {
+            // No stage path or authorization crosses the process boundary.
+            delegated = helper::Request(exe,args,false);
+        }, guard.ownsLock() && helper::Available(exe,args));
+    if (delegated) return Decision::delegated;
+    if (result == Outcome::blocked || result == Outcome::repair) return Decision::blocked;
+    if (result == Outcome::deferred || result == Outcome::staged)
+        util::Log(L"update", "update uitgesteld; niet geïnstalleerd");
+    return Decision::proceed;
 }
 
 std::string Sha256Hex(const void* data, size_t size) {

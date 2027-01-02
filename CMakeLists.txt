@@ -24,7 +24,7 @@ add_library(minhook STATIC
   third_party/minhook/src/hde/hde32.c)
 
 # The launcher: "SWAT 4.exe", with the game in "SWAT 4.bin" next to it.
-add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp
+add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp src/launcher/helper.cpp
                src/launcher/brand.cpp src/launcher/feedback.cpp src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "SWAT 4")
 if(SWAT4ONLINE_PAIR_SHA256)
@@ -48,5 +48,8 @@ add_executable(party-contract EXCLUDE_FROM_ALL tests/party.cpp)
 target_link_libraries(party-contract PRIVATE ws2_32)
 
 # Offline fixture only. The test executable replaces WinHttpOpen with abort.
-add_executable(signed-channel-test EXCLUDE_FROM_ALL tests/signed-channel.cpp)
+add_executable(signed-channel-test EXCLUDE_FROM_ALL tests/signed-channel.cpp src/launcher/helper.cpp)
 target_link_libraries(signed-channel-test PRIVATE common winhttp bcrypt wintrust crypt32 advapi32)
+
+add_executable(helper-test EXCLUDE_FROM_ALL tests/helper-test.cpp tests/helper-test.rc)
+target_link_libraries(helper-test PRIVATE common winhttp bcrypt wintrust crypt32 advapi32)
